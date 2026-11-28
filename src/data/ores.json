@@ -1,0 +1,6 @@
+[
+  { "id": "rock",   "name": "岩",   "hardness": 10,  "value": 1,  "color": "#7d7468" },
+  { "id": "copper", "name": "銅",   "hardness": 30,  "value": 5,  "color": "#c8733a" },
+  { "id": "iron",   "name": "鉄鉱石", "hardness": 60,  "value": 12, "color": "#8a6f6f" },
+  { "id": "gold",   "name": "金",   "hardness": 120, "value": 50, "color": "#e6c241" }
+]

@@ -1,0 +1,8 @@
+[
+  { "id": "wood",     "name": "木",       "efficiency": 0.90, "maxTorque": 20,   "color": "#a9794a", "price": 0 },
+  { "id": "stone",    "name": "石",       "efficiency": 0.92, "maxTorque": 60,   "color": "#8f959c", "price": 150 },
+  { "id": "bronze",   "name": "青銅",     "efficiency": 0.94, "maxTorque": 150,  "color": "#c98a3c", "price": 600 },
+  { "id": "iron",     "name": "鉄",       "efficiency": 0.96, "maxTorque": 400,  "color": "#6b7480", "price": 2500 },
+  { "id": "steel",    "name": "鋼",       "efficiency": 0.97, "maxTorque": 1000, "color": "#9fb4c7", "price": 9000 },
+  { "id": "titanium", "name": "チタン",   "efficiency": 0.98, "maxTorque": 2500, "color": "#c7b8e0", "price": 30000 }
+]
