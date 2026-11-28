@@ -82,7 +82,7 @@ export function analyzeDesign(design: Design): Analysis {
     errors.push({ type: "no-motor", message: "モーターを取り付ける歯車がありません", gearIds: [] });
   }
   if (drillIdx === undefined) {
-    errors.push({ type: "no-drill", message: "ドリルを取り付ける歯車がありません", gearIds: [] });
+    errors.push({ type: "no-drill", message: "ドリルが未設定です。「ドリル」ボタンで歯車に取り付けてください", gearIds: [] });
   }
 
   // 隣接リストと重なり判定

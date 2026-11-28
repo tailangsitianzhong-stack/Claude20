@@ -7,7 +7,7 @@ import { GEAR_THICKNESS, LAYER_PITCH, createGearGeometry } from "./gearGeometry"
 /** 見た目の回転が速すぎて歯が見えなくなるのを防ぐ上限 (最速の軸の rpm) */
 const MAX_VISUAL_RPM = 80;
 /** 設計モードで、いま編集していない層を薄く描く */
-const DIM_OPACITY = 0.3;
+const DIM_OPACITY = 0.42;
 
 export type ViewMode = "design" | "observe";
 

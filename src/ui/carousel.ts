@@ -8,6 +8,8 @@ export interface CarouselItem<T> {
   html: string;
 }
 
+export type CarouselAlign = "center" | "start";
+
 export class Carousel<T extends string | number> {
   private els: HTMLButtonElement[] = [];
   private current: T;
@@ -19,9 +21,12 @@ export class Carousel<T extends string | number> {
     private items: CarouselItem<T>[],
     initial: T,
     private onPick: (v: T) => void,
+    private align: CarouselAlign = "center",
   ) {
     this.current = initial;
     host.classList.add("car");
+    // start: 選択中のカードを左端に揃える (先頭の左に空白ができない)
+    if (align === "start") host.classList.add("car-start");
     items.forEach((it, i) => {
       const b = document.createElement("button");
       b.type = "button";
@@ -67,14 +72,17 @@ export class Carousel<T extends string | number> {
     return Math.max(0, this.items.findIndex((it) => it.value === v));
   }
 
+  /** 選択位置 (中央揃えなら中心、先頭揃えなら左端) とカードの距離 */
+  private offset(r: DOMRect, hr: DOMRect): number {
+    return this.align === "center" ? r.left + r.width / 2 - (hr.left + hr.width / 2) : r.left - hr.left;
+  }
+
   private nearest(): number {
     const hr = this.host.getBoundingClientRect();
-    const mid = hr.left + hr.width / 2;
     let best = 0;
     let bestD = Infinity;
     this.els.forEach((el, i) => {
-      const r = el.getBoundingClientRect();
-      const d = Math.abs(r.left + r.width / 2 - mid);
+      const d = Math.abs(this.offset(el.getBoundingClientRect(), hr));
       if (d < bestD) { bestD = d; best = i; }
     });
     return best;
@@ -87,9 +95,7 @@ export class Carousel<T extends string | number> {
   private scrollToIndex(i: number, instant: boolean): void {
     const el = this.els[i];
     if (!el || this.host.clientWidth === 0) return;
-    const hr = this.host.getBoundingClientRect();
-    const r = el.getBoundingClientRect();
-    const delta = r.left + r.width / 2 - (hr.left + hr.width / 2);
+    const delta = this.offset(el.getBoundingClientRect(), this.host.getBoundingClientRect());
     if (Math.abs(delta) < 1) return;
     this.host.scrollTo({ left: this.host.scrollLeft + delta, behavior: instant ? "auto" : "smooth" });
   }

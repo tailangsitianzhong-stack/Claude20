@@ -68,10 +68,10 @@
     #designbar, #minebar { display: flex; flex-direction: column; gap: 6px; }
     #mainbar { display: flex; gap: 5px; align-items: center; }
     .seg { display: flex; flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 22px; overflow: hidden; background: var(--chip); }
-    .seg button { flex: 1; min-width: 0; min-height: 42px; border: 0; background: none; padding: 0 2px; font-size: 13.5px; white-space: nowrap; }
+    .seg button { flex: 1; min-width: 0; min-height: 42px; border: 0; background: none; padding: 0 2px; font-size: 13px; white-space: nowrap; }
     .seg button.on { background: rgba(90, 169, 255, 0.18); color: var(--accent); font-weight: 700; }
     .seg button[data-tool="drill"].on { background: rgba(242, 169, 59, 0.18); color: #f2a93b; }
-    .icon { min-width: 40px; min-height: 42px; border-radius: 21px; border: 1px solid var(--line); background: var(--chip); font-size: 16px; padding: 0 8px; }
+    .icon { min-width: 40px; min-height: 42px; border-radius: 21px; border: 1px solid var(--line); background: var(--chip); font-size: 16px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; }
     .icon:disabled { opacity: 0.35; }
     .icon.wide { font-size: 13.5px; padding: 0 12px; }
     .actions { display: flex; gap: 6px; min-height: 36px; align-items: center; }
@@ -88,6 +88,8 @@
     .car { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none;
       padding: 3px calc(50% - var(--w) / 2); overscroll-behavior-x: contain; touch-action: pan-x; -webkit-overflow-scrolling: touch; }
     .car::-webkit-scrollbar { display: none; }
+    .car.car-start { padding: 3px calc(100% - var(--w)) 3px 0; }
+    .car.car-start .car-item { scroll-snap-align: start; }
     .car-item { flex: 0 0 var(--w); scroll-snap-align: center; border-radius: 12px; border: 1px solid var(--line); background: var(--chip);
       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 4px 2px;
       opacity: 0.55; transform: scale(0.92); transition: transform 0.12s, opacity 0.12s; }
@@ -172,8 +174,10 @@
           <button type="button" data-tool="delete">削除</button>
           <button type="button" data-tool="drill">ドリル</button>
         </div>
-        <button id="undo" class="icon" type="button" aria-label="元に戻す">↶</button>
-        <button id="redo" class="icon" type="button" aria-label="やり直す">↷</button>
+        <button id="undo" class="icon" type="button" aria-label="元に戻す">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+        <button id="redo" class="icon" type="button" aria-label="やり直す">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
         <button id="to-mine" class="icon wide" type="button">採掘</button>
       </div>
       <!-- 選択中の歯車の操作。何も無いときはヒント文。高さを一定にして盤面がずれないようにする -->
