@@ -7,25 +7,34 @@
   <title>ギアマイナー</title>
   <style>
     :root {
-      --bg: #12161c; --panel: rgba(20, 26, 34, 0.88); --line: #2c3644;
+      --bg: #12161c; --panel: rgba(20, 26, 34, 0.9); --line: #2c3644; --chip: #1b232d;
       --text: #e6ebf1; --muted: #93a0b0; --ok: #4cd08a; --bad: #ff6b5e; --warn: #ffab40; --accent: #5aa9ff;
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    [hidden] { display: none !important; }
     html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
       font: 14px/1.45 system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
-      overflow: hidden; overscroll-behavior: none; }
+      overflow: hidden; overscroll-behavior: none; -webkit-user-select: none; user-select: none; }
+    button { font: inherit; color: inherit; }
     #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+
+    /* 上のパネル: 1行の要約 + 開くと詳細 */
     #panel { position: fixed; left: 8px; right: 8px; top: calc(8px + env(safe-area-inset-top));
-      max-width: 460px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
-      backdrop-filter: blur(6px); padding: 10px 12px; max-height: 46vh; overflow: auto; }
-    #panel.collapsed #stats, #panel.collapsed #preset-desc { display: none; }
-    .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    #preset-title { font-size: 16px; font-weight: 700; }
-    #preset-desc { color: var(--muted); margin: 2px 0 8px; font-size: 12.5px; }
-    #panel-toggle { background: none; border: 1px solid var(--line); color: var(--muted);
-      border-radius: 8px; padding: 6px 10px; min-height: 36px; font-size: 12px; }
-    .row { display: grid; grid-template-columns: 3.6em 1fr auto; gap: 8px; align-items: baseline;
-      padding: 4px 0; border-top: 1px solid var(--line); }
+      max-width: 480px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+      backdrop-filter: blur(6px); padding: 8px 10px; max-height: 50vh; overflow: auto; }
+    .head { display: flex; align-items: center; gap: 8px; }
+    #summary { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 13px; }
+    #summary b { font-weight: 700; font-variant-numeric: tabular-nums; }
+    #summary .u { color: var(--muted); font-size: 11.5px; margin-left: 1px; }
+    #summary .bad { color: var(--bad); }
+    .pill { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 1px 7px 1px 5px; border-radius: 10px; background: var(--chip); }
+    .pill i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+    .pill.ok { color: var(--ok); } .pill.no { color: var(--bad); }
+    .head-btns { display: flex; gap: 6px; }
+    .small { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 8px; padding: 0 10px; min-height: 36px; font-size: 12px; white-space: nowrap; }
+    #details { display: none; margin-top: 8px; }
+    #panel.open #details { display: block; }
+    .row { display: grid; grid-template-columns: 3.6em 1fr auto; gap: 8px; align-items: baseline; padding: 4px 0; border-top: 1px solid var(--line); }
     .row span { color: var(--muted); } .row b { font-weight: 600; } .row em { color: var(--muted); font-style: normal; font-size: 12.5px; }
     .ores { margin-top: 4px; border-top: 1px solid var(--line); padding-top: 4px; }
     .ore { display: grid; grid-template-columns: 12px 4.6em 1fr auto; gap: 8px; align-items: center; padding: 3px 0; }
@@ -34,30 +43,102 @@
     .ore.ok b { color: var(--ok); } .ore.bad b { color: var(--bad); }
     .errors, .warns { margin: 0 0 6px; padding: 0; list-style: none; }
     .errors li { color: var(--bad); } .warns li { color: var(--warn); font-size: 12.5px; }
-    #bar { position: fixed; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom));
-      display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; }
-    #bar button { min-height: 44px; min-width: 44px; padding: 0 14px; border-radius: 22px; font-size: 14px;
-      border: 1px solid var(--line); background: var(--panel); color: var(--text); backdrop-filter: blur(6px); }
-    #bar button.active { border-color: var(--accent); color: var(--accent); }
-    #presets { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-    .hint { position: fixed; right: 10px; bottom: calc(66px + env(safe-area-inset-bottom)); color: var(--muted); font-size: 11px; pointer-events: none; }
+    .label { color: var(--muted); font-size: 12px; margin: 6px 0 4px; }
+
+    /* チップ (歯数・ランク・層・動力源) */
+    .chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 1px 0; }
+    .chips::-webkit-scrollbar { display: none; }
+    .chip { flex: 0 0 auto; min-width: 40px; min-height: 38px; padding: 0 11px; border-radius: 19px; border: 1px solid var(--line);
+      background: var(--chip); display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+    .chip.on { border-color: var(--accent); color: var(--accent); background: rgba(90, 169, 255, 0.12); }
+    .chip:disabled { opacity: 0.4; }
+    .chip i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+
+    /* 下のバー */
+    #bar { position: fixed; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); max-width: 480px; margin: 0 auto;
+      background: var(--panel); border: 1px solid var(--line); border-radius: 14px; backdrop-filter: blur(6px);
+      padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+    #subbar { display: flex; flex-direction: column; gap: 6px; }
+    #subbar[hidden] { display: none; }
+    #palette { display: flex; flex-direction: column; gap: 6px; }
+    #palette[hidden] { display: none; }
+    .actions { display: flex; gap: 6px; min-height: 38px; align-items: center; }
+    .actions .chip { flex: 1; }
+    .actions .hint { color: var(--muted); font-size: 12.5px; padding: 0 4px; }
+    #mainbar { display: flex; gap: 6px; align-items: center; }
+    .seg { display: flex; flex: 1; border: 1px solid var(--line); border-radius: 22px; overflow: hidden; background: var(--chip); }
+    .seg button { flex: 1; min-height: 42px; border: 0; background: none; padding: 0 6px; font-size: 14px; }
+    .seg button.on { background: rgba(90, 169, 255, 0.18); color: var(--accent); font-weight: 700; }
+    .icon { min-width: 44px; min-height: 44px; border-radius: 22px; border: 1px solid var(--line); background: var(--chip); font-size: 16px; padding: 0 10px; }
+    .icon:disabled { opacity: 0.35; }
+    .icon.wide { font-size: 13.5px; }
+
+    #toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 0; max-width: calc(100% - 24px);
+      padding: 6px 12px; border-radius: 14px; background: rgba(10, 14, 20, 0.92); border: 1px solid var(--line);
+      font-size: 13px; pointer-events: none; opacity: 0; transition: opacity 0.15s; text-align: center; }
+    #toast.show { opacity: 1; } #toast.ok { color: var(--ok); } #toast.bad { color: var(--bad); }
+
+    #mainbar #pause { margin-right: auto; }
+    #sheet { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); display: flex; align-items: flex-end; justify-content: center; z-index: 5; }
+    #sheet[hidden] { display: none; }
+    #sheet .box { width: 100%; max-width: 480px; background: #161d26; border: 1px solid var(--line); border-radius: 16px 16px 0 0;
+      padding: 14px 14px calc(14px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 8px; }
+    #sheet h2 { margin: 0 0 2px; font-size: 15px; }
+    #sheet .item { text-align: left; background: var(--chip); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; min-height: 52px; }
+    #sheet .item b { display: block; } #sheet .item span { color: var(--muted); font-size: 12.5px; }
   </style>
 </head>
 <body>
   <canvas id="view"></canvas>
+
   <section id="panel">
     <div class="head">
-      <div id="preset-title"></div>
-      <button id="panel-toggle" type="button">▲ 閉じる</button>
+      <div id="summary"></div>
+      <div class="head-btns">
+        <button id="btn-templates" class="small" type="button">テンプレート</button>
+        <button id="panel-toggle" class="small" type="button">▼ 詳細</button>
+      </div>
     </div>
-    <div id="preset-desc"></div>
-    <div id="stats"></div>
+    <div id="details">
+      <div class="label">動力源</div>
+      <div id="motor-chips" class="chips"></div>
+      <div id="stats"></div>
+    </div>
   </section>
-  <div class="hint">1本指: 回転 / 2本指: ズーム・移動</div>
+
+  <div id="toast"></div>
+
   <div id="bar">
-    <div id="presets"></div>
-    <button id="pause" type="button">⏸ 停止</button>
+    <div id="subbar">
+      <div id="palette">
+        <div id="teeth-chips" class="chips"></div>
+        <div id="rank-chips" class="chips"></div>
+        <div id="layer-chips" class="chips"></div>
+      </div>
+      <!-- 選択中の歯車の操作。何も無いときはヒント文。高さを一定にして盤面がずれないようにする -->
+      <div id="actions" class="actions"></div>
+    </div>
+    <div id="mainbar">
+      <div id="tool-seg" class="seg">
+        <button type="button" data-tool="add">追加</button>
+        <button type="button" data-tool="select">選択</button>
+        <button type="button" data-tool="delete">削除</button>
+      </div>
+      <button id="pause" class="icon wide" type="button" hidden>⏸ 停止</button>
+      <button id="undo" class="icon" type="button" aria-label="元に戻す">↶</button>
+      <button id="redo" class="icon" type="button" aria-label="やり直す">↷</button>
+      <button id="view-toggle" class="icon wide" type="button">観察</button>
+    </div>
   </div>
+
+  <div id="sheet" hidden>
+    <div class="box">
+      <h2>テンプレート</h2>
+      <div id="sheet-items" style="display:flex;flex-direction:column;gap:8px"></div>
+      <button id="sheet-close" class="small" type="button" style="min-height:44px">閉じる</button>
+    </div>
+  </div>
+
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

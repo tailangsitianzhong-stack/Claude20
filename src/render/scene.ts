@@ -1,20 +1,39 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { getRank, type Analysis, type Design } from "../sim";
+import { getRank, pitchRadius, type Analysis, type Design, type RankId } from "../sim";
+import { BOARD } from "../game/board";
 import { GEAR_THICKNESS, LAYER_PITCH, createGearGeometry } from "./gearGeometry";
 
 /** 見た目の回転が速すぎて歯が見えなくなるのを防ぐ上限 (最速の軸の rpm) */
 const MAX_VISUAL_RPM = 80;
+/** 設計モードで、いま編集していない層を薄く描く */
+const DIM_OPACITY = 0.3;
+
+export type ViewMode = "design" | "observe";
+
+export interface GhostSpec {
+  teeth: number;
+  rank: RankId;
+  x: number;
+  y: number;
+  layer: number;
+  ok: boolean;
+}
 
 interface GearView {
   id: string;
+  layer: number;
   mesh: THREE.Mesh;
   ratio: number;
   phase: number;
   material: THREE.MeshStandardMaterial;
   overloaded: boolean;
   error: boolean;
-  powered: boolean;
+}
+
+interface Bounds {
+  center: THREE.Vector3;
+  size: THREE.Vector2;
 }
 
 export class GearScene {
@@ -25,6 +44,20 @@ export class GearScene {
   private root = new THREE.Group();
   private geoCache = new Map<number, THREE.ExtrudeGeometry>();
   private views: GearView[] = [];
+  private ghost: THREE.Mesh | null = null;
+  private ghostMat = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.65, metalness: 0.2, roughness: 0.6 });
+  private raycaster = new THREE.Raycaster();
+  /** 選択中の歯車を囲む輪 (エラー等の発光とは別に、選択だけは常に分かるようにする) */
+  private selRing = new THREE.Mesh(
+    new THREE.RingGeometry(1, 1.07, 72),
+    new THREE.MeshBasicMaterial({ color: 0x4da3ff, transparent: true, opacity: 0.95, depthTest: false }),
+  );
+
+  private design: Design | null = null;
+  private mode: ViewMode = "design";
+  private activeLayer = 0;
+  private selectedId: string | null = null;
+
   private motorAngle = 0;
   private visualRpmScale = 1;
   private spinning = false;
@@ -33,7 +66,7 @@ export class GearScene {
   /** UI (パネル/ボタン) に隠れる上下の高さ(px)。残りの領域の中央に3Dを映す */
   private insetTop = 0;
   private insetBottom = 0;
-  private lastBounds: { center: THREE.Vector3; size: THREE.Vector2 } | null = null;
+  private userMoved = false;
   private last = performance.now();
   private raf = 0;
 
@@ -43,7 +76,7 @@ export class GearScene {
     this.scene.background = new THREE.Color(0x12161c);
 
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.1, 500);
-    this.camera.position.set(8, -14, 22);
+    this.camera.position.set(BOARD.cols / 2, BOARD.rows / 2, 40);
 
     this.scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x2a2018, 1.1));
     const sun = new THREE.DirectionalLight(0xffffff, 2.2);
@@ -53,22 +86,32 @@ export class GearScene {
     rim.position.set(-12, 10, -6);
     this.scene.add(rim);
 
+    this.selRing.visible = false;
+    this.selRing.renderOrder = 10;
+    this.scene.add(this.selRing);
+    this.scene.add(this.buildBoard());
     this.scene.add(this.root);
 
-    // 1本指で回転、2本指でズーム/パン (スマホ前提)
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.1;
     this.controls.minDistance = 6;
     this.controls.maxDistance = 80;
-    this.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+    this.controls.screenSpacePanning = true;
     // 触り始めたら、以降のリサイズでカメラを勝手に戻さない
     this.controls.addEventListener("start", () => { this.userMoved = true; });
+    this.applyControlsMode();
 
     window.addEventListener("resize", this.resize);
     this.resize();
     this.raf = requestAnimationFrame(this.loop);
   }
+
+  // ---- 公開 API -----------------------------------------------------------
+
+  setPaused(p: boolean): void { this.paused = p; }
+  isPaused(): boolean { return this.paused; }
+  getMode(): ViewMode { return this.mode; }
 
   /** パネル等で隠れる高さを伝える。3D表示の中心を空き領域の中央へずらす */
   setInsets(top: number, bottom: number): void {
@@ -77,20 +120,63 @@ export class GearScene {
     this.resize();
   }
 
-  setPaused(p: boolean): void {
-    this.paused = p;
+  setViewMode(mode: ViewMode): void {
+    if (this.mode === mode) return;
+    this.mode = mode;
+    this.applyControlsMode();
+    this.applyLayerStyle();
+    this.updateSelRing();
+    this.userMoved = false;
+    this.frameCamera();
   }
 
-  isPaused(): boolean {
-    return this.paused;
+  /** 設計モードで編集中の層 (他の層は薄く表示) */
+  setActiveLayer(layer: number): void {
+    if (this.activeLayer === layer) return;
+    this.activeLayer = layer;
+    this.applyLayerStyle();
   }
 
-  /** 設計と解析結果を3Dに反映する */
-  setDesign(design: Design, analysis: Analysis): void {
+  setSelected(id: string | null): void {
+    this.selectedId = id;
+    this.updateSelRing();
+  }
+
+  private updateSelRing(): void {
+    const g = this.design?.gears.find((x) => x.id === this.selectedId);
+    if (!g) {
+      this.selRing.visible = false;
+      return;
+    }
+    const r = pitchRadius(g.teeth) + 0.9;
+    this.selRing.scale.set(r, r, 1);
+    this.selRing.position.set(g.x, g.y, g.layer * LAYER_PITCH + 0.25);
+    this.selRing.visible = this.mode === "design";
+  }
+
+  /** 置く前/移動中のプレビュー。null で消す */
+  setGhost(spec: GhostSpec | null): void {
+    if (!spec) {
+      if (this.ghost) this.ghost.visible = false;
+      return;
+    }
+    if (!this.ghost) {
+      this.ghost = new THREE.Mesh(this.geometryFor(spec.teeth), this.ghostMat);
+      this.scene.add(this.ghost);
+    }
+    this.ghost.geometry = this.geometryFor(spec.teeth);
+    this.ghostMat.color.set(spec.ok ? 0x3ddc84 : 0xff5a4e);
+    this.ghostMat.emissive.set(spec.ok ? 0x0b3d20 : 0x4d0f0a);
+    this.ghost.position.set(spec.x, spec.y, spec.layer * LAYER_PITCH + 0.02);
+    this.ghost.visible = true;
+  }
+
+  /** 設計と解析結果を3Dに反映する。reframe でカメラも合わせ直す */
+  setDesign(design: Design, analysis: Analysis, opts: { reframe?: boolean } = {}): void {
+    this.design = design;
     for (const v of this.views) v.material.dispose();
     this.root.clear();
     this.views = [];
-    this.motorAngle = 0;
 
     const errorIds = new Set(analysis.errors.flatMap((e) => e.gearIds));
     const axles = new Map<string, { x: number; y: number; min: number; max: number }>();
@@ -105,19 +191,18 @@ export class GearScene {
         roughness: 0.45,
         emissive: new THREE.Color(0x000000),
       });
-      const geo = this.geometryFor(g.teeth);
-      const mesh = new THREE.Mesh(geo, material);
+      const mesh = new THREE.Mesh(this.geometryFor(g.teeth), material);
       mesh.position.set(g.x, g.y, g.layer * LAYER_PITCH);
       this.root.add(mesh);
       this.views.push({
         id: g.id,
+        layer: g.layer,
         mesh,
         ratio: st.ratio,
         phase: st.phase,
         material,
         overloaded: st.overloaded,
         error: errorIds.has(g.id),
-        powered: st.powered,
       });
 
       const key = `${g.x},${g.y}`;
@@ -139,24 +224,102 @@ export class GearScene {
     this.addMarker(design, design.motorGearId, 0x35c46b, "motor");
     this.addMarker(design, design.drillGearId, 0xf2a93b, "drill");
 
-    // 背景グリッド (xy 平面)
-    const bounds = this.bounds(design);
-    const size = Math.ceil(Math.max(bounds.size.x, bounds.size.y) + 12);
-    const grid = new THREE.GridHelper(size * 2, size * 2, 0x3a4658, 0x232b37);
-    grid.rotation.x = Math.PI / 2;
-    grid.position.set(bounds.center.x, bounds.center.y, -0.6);
-    this.root.add(grid);
-
     // 回転の見た目速度
     const maxRpm = Math.max(0, ...[...analysis.gears.values()].map((s) => Math.abs(s.rpm)));
     this.motorRpm = analysis.motor?.rpm ?? 0;
     this.visualRpmScale = maxRpm > MAX_VISUAL_RPM ? MAX_VISUAL_RPM / maxRpm : 1;
     this.spinning = analysis.ok;
 
-    this.lastBounds = bounds;
-    this.userMoved = false;
-    this.frameCamera(bounds);
+    this.applyLayerStyle();
     this.applyAngles();
+    this.updateSelRing();
+    if (opts.reframe) {
+      this.userMoved = false;
+      this.frameCamera();
+    }
+  }
+
+  /**
+   * 画面座標 (client) にある歯車の id。編集中の層を優先し、無ければ上の層から探す。
+   * メッシュへのレイキャストだと軸穴で外れるので、各層の平面上の位置と歯車の半径で判定する。
+   */
+  pickGear(clientX: number, clientY: number): string | null {
+    const gears = this.design?.gears ?? [];
+    if (gears.length === 0) return null;
+    this.setRay(clientX, clientY);
+    const layers = [...new Set(gears.map((g) => g.layer))].sort((a, b) => b - a);
+    const order = [this.activeLayer, ...layers.filter((l) => l !== this.activeLayer)];
+    const p = new THREE.Vector3();
+    for (const layer of order) {
+      const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -layer * LAYER_PITCH);
+      if (!this.raycaster.ray.intersectPlane(plane, p)) continue;
+      let best: { id: string; d: number } | null = null;
+      for (const g of gears) {
+        if (g.layer !== layer) continue;
+        const d = Math.hypot(g.x - p.x, g.y - p.y);
+        if (d <= pitchRadius(g.teeth) + 0.5 && (!best || d < best.d)) best = { id: g.id, d };
+      }
+      if (best) return best.id;
+    }
+    return null;
+  }
+
+  /** 画面座標を、指定した層の平面上の最寄りの格子点にする。平面と交わらなければ null */
+  pickCell(clientX: number, clientY: number, layer: number): { x: number; y: number } | null {
+    this.setRay(clientX, clientY);
+    const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -layer * LAYER_PITCH);
+    const p = new THREE.Vector3();
+    if (!this.raycaster.ray.intersectPlane(plane, p)) return null;
+    return { x: Math.round(p.x), y: Math.round(p.y) };
+  }
+
+  /** 格子点が画面のどこに映るか (動作確認用) */
+  cellToScreen(x: number, y: number, layer: number): { x: number; y: number } {
+    const v = new THREE.Vector3(x, y, layer * LAYER_PITCH).project(this.camera);
+    const r = this.canvas.getBoundingClientRect();
+    return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
+  }
+
+  dispose(): void {
+    cancelAnimationFrame(this.raf);
+    window.removeEventListener("resize", this.resize);
+    this.controls.dispose();
+    for (const g of this.geoCache.values()) g.dispose();
+    this.ghostMat.dispose();
+    this.renderer.dispose();
+  }
+
+  // ---- 内部 ---------------------------------------------------------------
+
+  private setRay(clientX: number, clientY: number): void {
+    const r = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+  }
+
+  private buildBoard(): THREE.Group {
+    const { cols, rows } = BOARD;
+    const g = new THREE.Group();
+    const z = -0.6;
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(cols, rows),
+      new THREE.MeshBasicMaterial({ color: 0x182029 }),
+    );
+    floor.position.set(cols / 2, rows / 2, z - 0.01);
+    g.add(floor);
+
+    const lines = (color: number, pick: (i: number) => boolean) => {
+      const pts: number[] = [];
+      for (let i = 0; i <= cols; i++) if (pick(i)) pts.push(i, 0, z, i, rows, z);
+      for (let j = 0; j <= rows; j++) if (pick(j)) pts.push(0, j, z, cols, j, z);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+      return new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color }));
+    };
+    g.add(lines(0x252e3a, (i) => i % 4 !== 0));
+    g.add(lines(0x3a4658, (i) => i % 4 === 0));
+    return g;
   }
 
   private addMarker(design: Design, gearId: string, color: number, kind: "motor" | "drill"): void {
@@ -185,32 +348,74 @@ export class GearScene {
     return geo;
   }
 
-  private bounds(design: Design): { center: THREE.Vector3; size: THREE.Vector2 } {
+  /** 設計モードでは編集中でない層を薄くする */
+  private applyLayerStyle(): void {
+    for (const v of this.views) {
+      const dim = this.mode === "design" && v.layer !== this.activeLayer;
+      const m = v.material;
+      if (m.transparent !== dim) {
+        m.transparent = dim;
+        m.needsUpdate = true;
+      }
+      m.opacity = dim ? DIM_OPACITY : 1;
+      m.depthWrite = !dim;
+    }
+  }
+
+  private applyControlsMode(): void {
+    const c = this.controls;
+    if (this.mode === "design") {
+      // 1本指は配置・選択に使う。2本指でズーム/移動
+      c.enableRotate = false;
+      c.touches = { ONE: null, TWO: THREE.TOUCH.DOLLY_PAN };
+      c.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+    } else {
+      c.enableRotate = true;
+      c.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+      c.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+    }
+  }
+
+  private gearBounds(): Bounds {
+    const gears = this.design?.gears ?? [];
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const g of design.gears) {
-      const r = (g.teeth * 0.5) / 2 + 0.5;
+    for (const g of gears) {
+      const r = pitchRadius(g.teeth) + 0.5;
       minX = Math.min(minX, g.x - r);
       maxX = Math.max(maxX, g.x + r);
       minY = Math.min(minY, g.y - r);
       maxY = Math.max(maxY, g.y + r);
     }
-    if (!isFinite(minX)) { minX = minY = -5; maxX = maxY = 5; }
+    if (!isFinite(minX)) return this.boardBounds();
     return {
       center: new THREE.Vector3((minX + maxX) / 2, (minY + maxY) / 2, 0),
       size: new THREE.Vector2(maxX - minX, maxY - minY),
     };
   }
 
-  private frameCamera(b: { center: THREE.Vector3; size: THREE.Vector2 }): void {
+  private boardBounds(): Bounds {
+    return {
+      center: new THREE.Vector3(BOARD.cols / 2, BOARD.rows / 2, 0),
+      size: new THREE.Vector2(BOARD.cols, BOARD.rows),
+    };
+  }
+
+  /** 設計モードは盤面全体を真上から、観察モードは歯車全体を斜めから映す */
+  private frameCamera(): void {
+    const b = this.mode === "design" ? this.boardBounds() : this.gearBounds();
     const t = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
     const h = this.canvas.clientHeight || window.innerHeight;
     const availFrac = Math.max(0.3, (h - this.insetTop - this.insetBottom) / h);
-    // 横幅と、UI に隠れていない縦の範囲の両方に収まる距離 (傾斜ぶんの余裕 1.2 倍)
-    const halfW = b.size.x / 2 + 1.5;
-    const halfH = (b.size.y / 2 + 1.5) * 1.2;
+    const tilt = this.mode === "design" ? 1.05 : 1.2; // 観察は傾斜ぶんの余裕
+    const halfW = b.size.x / 2 + 1;
+    const halfH = (b.size.y / 2 + 1) * tilt;
     const dist = Math.max(10, halfW / (t * this.camera.aspect), halfH / (t * availFrac));
     this.controls.target.copy(b.center);
-    this.camera.position.set(b.center.x + dist * 0.25, b.center.y - dist * 0.45, dist * 0.85);
+    if (this.mode === "design") {
+      this.camera.position.set(b.center.x, b.center.y, dist);
+    } else {
+      this.camera.position.set(b.center.x + dist * 0.25, b.center.y - dist * 0.45, dist * 0.85);
+    }
     this.controls.update();
   }
 
@@ -219,8 +424,6 @@ export class GearScene {
       v.mesh.rotation.z = v.phase + v.ratio * this.motorAngle;
     }
   }
-
-  private userMoved = false;
 
   private resize = (): void => {
     const w = this.canvas.clientWidth || window.innerWidth;
@@ -231,7 +434,7 @@ export class GearScene {
     const shift = (this.insetTop - this.insetBottom) / 2;
     this.camera.setViewOffset(w, h, 0, -shift, w, h);
     this.camera.updateProjectionMatrix();
-    if (this.lastBounds && !this.userMoved) this.frameCamera(this.lastBounds);
+    if (!this.userMoved) this.frameCamera();
   };
 
   private loop = (now: number): void => {
@@ -256,14 +459,6 @@ export class GearScene {
     this.renderer.render(this.scene, this.camera);
     this.raf = requestAnimationFrame(this.loop);
   };
-
-  dispose(): void {
-    cancelAnimationFrame(this.raf);
-    window.removeEventListener("resize", this.resize);
-    this.controls.dispose();
-    for (const g of this.geoCache.values()) g.dispose();
-    this.renderer.dispose();
-  }
 }
 
 function scaleColor(hex: number, k: number): number {

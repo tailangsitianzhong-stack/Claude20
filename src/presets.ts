@@ -7,16 +7,16 @@ export interface Preset {
   design: Design;
 }
 
-/** 2段減速: 8→24, 8→24 で総合 9:1。トルク重視 */
+/** 2段減速: 8→24, 8→24 で総合 9:1。トルク重視 (層をまたいで同軸の歯車を使う) */
 const reduction: Design = {
   motorId: "crank",
   motorGearId: "g1",
   drillGearId: "g4",
   gears: [
-    { id: "g1", x: 0, y: 0, layer: 0, teeth: 8, rank: "bronze" },
-    { id: "g2", x: 8, y: 0, layer: 0, teeth: 24, rank: "bronze" },
-    { id: "g3", x: 8, y: 0, layer: 1, teeth: 8, rank: "bronze" },
-    { id: "g4", x: 16, y: 0, layer: 1, teeth: 24, rank: "bronze" },
+    { id: "g1", x: 3, y: 6, layer: 0, teeth: 8, rank: "bronze" },
+    { id: "g2", x: 11, y: 6, layer: 0, teeth: 24, rank: "bronze" },
+    { id: "g3", x: 11, y: 6, layer: 1, teeth: 8, rank: "bronze" },
+    { id: "g4", x: 11, y: 14, layer: 1, teeth: 24, rank: "bronze" },
   ],
 };
 
@@ -26,9 +26,9 @@ const direct: Design = {
   motorGearId: "g1",
   drillGearId: "g3",
   gears: [
-    { id: "g1", x: 0, y: 0, layer: 0, teeth: 16, rank: "stone" },
-    { id: "g2", x: 8, y: 0, layer: 0, teeth: 16, rank: "stone" },
-    { id: "g3", x: 16, y: 0, layer: 0, teeth: 16, rank: "stone" },
+    { id: "g1", x: 4, y: 12, layer: 0, teeth: 16, rank: "stone" },
+    { id: "g2", x: 12, y: 12, layer: 0, teeth: 16, rank: "stone" },
+    { id: "g3", x: 20, y: 12, layer: 0, teeth: 16, rank: "stone" },
   ],
 };
 
@@ -38,9 +38,9 @@ const jam: Design = {
   motorGearId: "g1",
   drillGearId: "g3",
   gears: [
-    { id: "g1", x: 0, y: 0, layer: 0, teeth: 16, rank: "wood" },
-    { id: "g2", x: 6, y: 0, layer: 0, teeth: 8, rank: "wood" },
-    { id: "g3", x: 6, y: 8, layer: 0, teeth: 24, rank: "wood" },
+    { id: "g1", x: 5, y: 5, layer: 0, teeth: 16, rank: "wood" },
+    { id: "g2", x: 11, y: 5, layer: 0, teeth: 8, rank: "wood" },
+    { id: "g3", x: 11, y: 13, layer: 0, teeth: 24, rank: "wood" },
   ],
 };
 
