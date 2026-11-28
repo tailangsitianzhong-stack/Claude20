@@ -4,6 +4,10 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#12161c" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon.svg" />
   <title>ギアマイナー</title>
   <style>
     :root {
@@ -35,6 +39,8 @@
     .pill { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 1px 7px 1px 5px; border-radius: 10px; background: var(--chip); }
     .pill i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
     .pill.ok { color: var(--ok); } .pill.no { color: var(--bad); }
+    .head > .small + .small { margin-left: -2px; }
+    .shopbtn { border-color: var(--gold) !important; color: var(--gold) !important; }
     .small { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 8px; padding: 0 10px; min-height: 36px; font-size: 12px; white-space: nowrap; }
     #details { display: none; margin-top: 8px; }
     #panel.open #details { display: block; }
@@ -129,12 +135,40 @@
       font-size: 13px; pointer-events: none; opacity: 0; transition: opacity 0.15s; text-align: center; z-index: 4; }
     #toast.show { opacity: 1; } #toast.ok { color: var(--ok); } #toast.bad { color: var(--bad); } #toast.warn { color: var(--warn); }
 
-    #sheet { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); display: flex; align-items: flex-end; justify-content: center; z-index: 5; }
-    #sheet .box { width: 100%; max-width: 480px; background: #161d26; border: 1px solid var(--line); border-radius: 16px 16px 0 0;
-      padding: 14px 14px calc(14px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 8px; }
-    #sheet h2 { margin: 0 0 2px; font-size: 15px; }
-    #sheet .item { text-align: left; background: var(--chip); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; min-height: 52px; }
-    #sheet .item b { display: block; } #sheet .item span { color: var(--muted); font-size: 12.5px; }
+    .sheet { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); display: flex; align-items: flex-end; justify-content: center; z-index: 5; }
+    .sheet .box { width: 100%; max-width: 480px; background: #161d26; border: 1px solid var(--line); border-radius: 16px 16px 0 0;
+      padding: 14px 14px calc(14px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 8px; max-height: 88vh; }
+    .sheet .box.tall { height: 82vh; }
+    .sheet h2 { margin: 0; font-size: 16px; }
+    .sheet .item { text-align: left; background: var(--chip); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; min-height: 52px; }
+    .sheet .item b { display: block; } .sheet .item span { color: var(--muted); font-size: 12.5px; }
+    .sheet .body { overflow-y: auto; line-height: 1.7; }
+    .sheet .body p { margin: 0 0 6px; }
+    .sheet .primary { min-height: 46px; border-radius: 23px; border: 1px solid var(--accent); background: rgba(90, 169, 255, 0.16); color: var(--accent); font-weight: 700; }
+
+    /* 購入 */
+    .shop-head { display: flex; align-items: center; gap: 10px; }
+    .shop-head .grow { flex: 1; }
+    #shop-money { color: var(--gold); font-weight: 800; font-size: 18px; font-variant-numeric: tabular-nums; }
+    #shop-msg { min-height: 20px; font-size: 12.5px; color: var(--muted); }
+    #shop-msg.ok { color: var(--ok); } #shop-msg.bad { color: var(--bad); }
+    #shop-list { overflow-y: auto; display: flex; flex-direction: column; gap: 8px; flex: 1; padding-bottom: 4px; }
+    .shop-item { display: flex; align-items: center; gap: 10px; background: var(--chip); border: 1px solid var(--line); border-radius: 12px; padding: 10px 10px 10px 12px; }
+    .shop-item.owned { opacity: 0.6; }
+    .shop-item .si { flex: 1; min-width: 0; }
+    .shop-item b { display: block; font-size: 14px; }
+    .shop-item .desc { color: var(--muted); font-size: 12px; line-height: 1.4; display: block; }
+    .shop-item .buy { flex: 0 0 auto; min-width: 84px; min-height: 42px; border-radius: 21px; border: 1px solid var(--gold); background: rgba(242, 193, 78, 0.12); color: var(--gold); font-weight: 700; font-variant-numeric: tabular-nums; padding: 0 10px; }
+    .shop-item .buy:disabled { border-color: var(--line); background: none; color: var(--muted); font-weight: 400; }
+    .shop-item .buy.can { box-shadow: 0 0 0 1px rgba(242, 193, 78, 0.35); }
+
+    /* 未解放 */
+    .car-item.locked { filter: grayscale(0.6); }
+    .car-item.locked em { color: var(--gold); }
+    .chip.locked { opacity: 0.6; }
+    .buyrow { display: flex; align-items: center; gap: 8px; width: 100%; }
+    .buyrow .hint { flex: 1; }
+    .buyrow .chip { flex: 0 0 auto; border-color: var(--gold); color: var(--gold); background: rgba(242, 193, 78, 0.1); }
   </style>
 </head>
 <body>
@@ -147,6 +181,7 @@
         <span id="status" class="badge">-</span>
         <span id="rate"></span>
       </div>
+      <button id="open-shop" class="small shopbtn" type="button">購入</button>
       <button id="panel-toggle" class="small" type="button">▼ 詳細</button>
     </div>
     <div id="summary"></div>
@@ -206,7 +241,24 @@
     </div>
   </div>
 
-  <div id="sheet" hidden>
+  <div id="shop" class="sheet" hidden>
+    <div class="box tall">
+      <div class="shop-head"><h2 class="grow">購入</h2><span id="shop-money"></span><button id="shop-close" class="small" type="button">閉じる</button></div>
+      <div id="shop-tabs" class="chips"></div>
+      <div id="shop-msg"></div>
+      <div id="shop-list"></div>
+    </div>
+  </div>
+
+  <div id="info" class="sheet" hidden>
+    <div class="box">
+      <h2 id="info-title"></h2>
+      <div id="info-body" class="body"></div>
+      <button id="info-close" class="primary" type="button">OK</button>
+    </div>
+  </div>
+
+  <div id="sheet" class="sheet" hidden>
     <div class="box">
       <h2>テンプレート</h2>
       <div id="sheet-items" style="display:flex;flex-direction:column;gap:8px"></div>

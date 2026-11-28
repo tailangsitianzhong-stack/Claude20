@@ -4,13 +4,16 @@ import {
   updateGear, validatePlacement, type GearSpec,
 } from "../game/editor";
 import {
-  STATUS_LABEL, isBroken, netPerSecond, newGameState, oreById, repair, repairAll, repairAllCost,
-  repairCost, sell, sellAll, sellAllValue, tick, totalStored, unitPrice, type MineStatus,
+  STATUS_LABEL, boardOf, cutPerRevOf, hasMotor, hasOre, hasRank, isBroken, netPerSecond, newGameState, oreById, repair,
+  repairAll, repairAllCost, repairCost, sell, sellAll, sellAllValue, simulateOffline, tick, totalStored, unitPrice,
+  type MineStatus, type OfflineReport,
 } from "../game/economy";
+import { SHOP_TABS, buy, canBuy, catalog, fitDesignToOwned, grantUsed, isOwned, itemById, type ShopCategory } from "../game/shop";
 import { loadDesign, loadGame, saveDesign, saveGame } from "../game/storage";
-import { PRESETS } from "../presets";
+import { STARTER_PRESET, TEMPLATES } from "../presets";
 import { GearScene, type ViewMode } from "../render/scene";
 import { MOTORS, ORES, RANKS, analyzeDesign, getMotor, getRank, type Design, type GearPlacement, type RankId } from "../sim";
+import balance from "../data/balance.json";
 import { Carousel } from "./carousel";
 import { gearSvg } from "./gearIcon";
 import { renderStats, renderSummary } from "./hud";
@@ -30,8 +33,19 @@ export function startApp(): void {
   const toastEl = $("toast");
   const scene = new GearScene(canvas);
 
-  const store = new DesignStore(loadDesign() ?? structuredClone(PRESETS[0].design));
+  const store = new DesignStore(loadDesign() ?? structuredClone(STARTER_PRESET.design));
   const game = loadGame() ?? newGameState();
+  grantUsed(game, store.design); // 古い保存データの設計が使えなくならないように
+  scene.setBoard(boardOf(game.unlocks));
+
+  /** 配置の検証。購入済みの素材か、いまの盤面に収まるかを見る */
+  const validate = (spec: GearSpec, ignoreId?: string) => {
+    if (!hasRank(game, spec.rank)) {
+      const r = getRank(spec.rank);
+      return { ok: false as const, reason: `${r.name}の歯車は未購入です (¥${r.price})` };
+    }
+    return validatePlacement(store.design, spec, ignoreId, boardOf(game.unlocks));
+  };
   let analysis = analyzeDesign(store.design);
   let status: MineStatus = "stopped";
 
@@ -56,7 +70,9 @@ export function startApp(): void {
 
   // ---- 歯車の素材・種類 (横スライド) ---------------------------------------
   const rankHtml = (r: (typeof RANKS)[number]) =>
-    `<span class="l1"><i class="sw" style="background:${r.color}"></i><b>${r.name}</b></span><em>${(r.efficiency * 100).toFixed(0)}%・${r.maxTorque}Nm</em>`;
+    `<span class="l1"><i class="sw" style="background:${r.color}"></i><b>${r.name}</b></span><em>${
+      hasRank(game, r.id) ? `${(r.efficiency * 100).toFixed(0)}%・${r.maxTorque}Nm` : `🔒 ¥${r.price.toLocaleString("ja-JP")}`
+    }</em>`;
   const gearHtml = (n: number, color: string) =>
     `<span class="gi">${gearSvg(n, color)}</span><span class="gl">${n}歯</span>`;
 
@@ -68,6 +84,11 @@ export function startApp(): void {
     (v) => applyPalette({ teeth: v }),
   );
   let iconRank: RankId = palette.rank;
+  const refreshRankCards = (): void => {
+    rankCar.refresh((v) => rankHtml(RANKS.find((r) => r.id === v)!));
+    rankCar.markLocked((v) => !hasRank(game, v));
+  };
+  refreshRankCards();
 
   $("layer-btn").addEventListener("click", () => applyPalette({ layer: (palette.layer + 1) % MAX_LAYERS }));
 
@@ -76,9 +97,10 @@ export function startApp(): void {
     if (g) {
       const spec = { ...specOf(g), ...patch };
       if (spec.teeth === g.teeth && spec.rank === g.rank && spec.layer === g.layer) { Object.assign(palette, patch); syncUi(); return; }
-      const res = validatePlacement(store.design, spec, g.id);
+      const res = validate(spec, g.id);
       if (!res.ok) {
         toast(res.reason, "bad");
+        if (patch.rank) palette.rank = g.rank;
         syncUi(); // カードを元の位置へ戻す
         return;
       }
@@ -91,7 +113,18 @@ export function startApp(): void {
     syncUi();
   }
 
-  chipsFor($("motor-chips"), MOTORS.map((m) => ({ value: m.id, label: m.name })), (v) => store.commit(setMotor(store.design, v)));
+  chipsFor($("motor-chips"), MOTORS.map((m) => ({ value: m.id, label: m.name })), (v) => {
+    if (!hasMotor(game, v)) { openShop("motor"); return; }
+    store.commit(setMotor(store.design, v));
+  });
+  function refreshMotorChips(): void {
+    document.querySelectorAll<HTMLElement>("#motor-chips .chip").forEach((c) => {
+      const m = MOTORS.find((x) => x.id === c.dataset.value)!;
+      const owned = hasMotor(game, m.id);
+      c.textContent = owned ? m.name : `${m.name} 🔒`;
+      c.classList.toggle("locked", !owned);
+    });
+  }
 
   function chipsFor(host: HTMLElement, items: Array<{ value: string; label: string }>, onPick: (v: string) => void): void {
     for (const it of items) {
@@ -128,6 +161,24 @@ export function startApp(): void {
     actions.replaceChildren();
     repairChip = null;
     const g = gearById(selectedId);
+    if ((tool === "add" || tool === "drill") && !hasRank(game, palette.rank)) {
+      const r = getRank(palette.rank);
+      const row = document.createElement("div");
+      row.className = "buyrow";
+      row.innerHTML = `<div class="hint">${r.name}の歯車は未購入です</div>`;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip";
+      b.textContent = `購入 ¥${r.price.toLocaleString("ja-JP")}`;
+      b.addEventListener("click", () => {
+        const res = buy(game, `rank:${r.id}`);
+        if (res.ok) { toast(`${r.name}の歯車を購入しました`, "ok"); afterPurchase(`rank:${r.id}`); }
+        else toast(res.reason, "bad");
+      });
+      row.appendChild(b);
+      actions.appendChild(row);
+      return;
+    }
     if (!g || tool !== "select") {
       const hint = document.createElement("div");
       hint.className = "hint";
@@ -198,7 +249,7 @@ export function startApp(): void {
     brokenKey = [...broken].sort().join(",");
     scene.setDesign(design, analysis, { reframe, broken });
     $("summary").innerHTML = renderSummary(design, analysis);
-    $("stats").innerHTML = renderStats(design, analysis, getMotor(design.motorId)?.name ?? "-");
+    $("stats").innerHTML = renderStats(design, analysis, getMotor(design.motorId)?.name ?? "-", cutPerRevOf(game.unlocks));
     syncUi();
     updateUi();
     clearTimeout(saveTimer);
@@ -223,7 +274,7 @@ export function startApp(): void {
     d.cell = cell;
     if (!cell) { scene.setGhost(null); return; }
     const spec: GearSpec = { ...palette, x: cell.x, y: cell.y };
-    const res = validatePlacement(store.design, spec);
+    const res = validate(spec);
     d.ok = res.ok;
     d.reason = res.ok ? "" : res.reason;
     scene.setGhost({ ...spec, ok: res.ok });
@@ -242,7 +293,7 @@ export function startApp(): void {
       return;
     }
     const spec: GearSpec = { ...specOf(g), x: cell.x, y: cell.y };
-    const res = validatePlacement(store.design, spec, g.id);
+    const res = validate(spec, g.id);
     d.ok = res.ok;
     d.reason = res.ok ? "" : res.reason;
     scene.setGhost({ ...spec, ok: res.ok });
@@ -354,7 +405,7 @@ export function startApp(): void {
   const sheet = $("sheet");
   const items = $("sheet-items");
   const templates: Array<{ name: string; description: string; design: () => Design }> = [
-    ...PRESETS.map((p) => ({ name: p.name, description: p.description, design: () => structuredClone(p.design) })),
+    ...TEMPLATES.map((p) => ({ name: p.name, description: p.description, design: () => structuredClone(p.design) })),
     { name: "空の盤面", description: "すべて消して最初から組む", design: () => emptyDesign(store.design.motorId) },
   ];
   for (const t of templates) {
@@ -365,10 +416,13 @@ export function startApp(): void {
     b.addEventListener("click", () => {
       sheet.hidden = true;
       select(null);
-      store.commit(t.design()); // 履歴に残るので「元に戻す」で戻せる
+      // 未購入の素材・動力源は、持っている中で最良のものに置き換える
+      const fitted = fitDesignToOwned(t.design(), game);
+      store.commit(fitted.design); // 履歴に残るので「元に戻す」で戻せる
       setView("design");
       render(true);
-      toast(`「${t.name}」を読み込みました ・元に戻せます`, "ok", 2200);
+      const note = fitted.replaced.length ? ` (未購入のため ${fitted.replaced.join("、")} に置換)` : "";
+      toast(`「${t.name}」を読み込みました${note}`, fitted.replaced.length ? "warn" : "ok", 3200);
     });
     items.appendChild(b);
   }
@@ -383,7 +437,11 @@ export function startApp(): void {
     const b = document.createElement("button");
     b.type = "button";
     b.innerHTML = `<b><i style="background:${ore.color}"></i><span>${ore.name}</span></b><em></em>`;
-    b.addEventListener("click", () => { game.targetOre = ore.id; updateUi(); });
+    b.addEventListener("click", () => {
+      if (!hasOre(game, ore.id)) { openShop("mine"); return; }
+      game.targetOre = ore.id;
+      updateUi();
+    });
     targetHost.appendChild(b);
     targetBtns.set(ore.id, b);
   }
@@ -462,12 +520,15 @@ export function startApp(): void {
 
       for (const ore of ORES) {
         const b = targetBtns.get(ore.id)!;
-        const n = netPerSecond(game, design, analysis, ore.id);
-        const cls = n === null ? "bad" : n >= 0 ? "ok" : "bad";
+        const owned = hasOre(game, ore.id);
+        const n = owned ? netPerSecond(game, design, analysis, ore.id) : null;
+        const cls = !owned ? "" : n === null ? "bad" : n >= 0 ? "ok" : "bad";
         b.classList.toggle("on", game.targetOre === ore.id);
+        b.classList.toggle("locked", !owned);
         const em = b.querySelector("em")!;
         em.className = cls;
-        em.textContent = n === null ? "失速" : `${n >= 0 ? "+" : ""}${num(n, 2)}`;
+        const price = (balance.oreUnlock as Record<string, number>)[ore.id] ?? 0;
+        em.textContent = !owned ? `🔒 ¥${price.toLocaleString("ja-JP")}` : n === null ? "失速" : `${n >= 0 ? "+" : ""}${num(n, 2)}`;
       }
 
       for (const ore of ORES) {
@@ -491,6 +552,8 @@ export function startApp(): void {
       rb.disabled = rc <= 0;
     }
 
+    if (!shopEl.hidden) updateShopButtons();
+
     // 選択中の歯車の修理費が変わったら操作行を作り直す
     const g = gearById(selectedId);
     if (g && tool === "select") {
@@ -502,6 +565,126 @@ export function startApp(): void {
     }
   }
 
+  // ---- 購入 ---------------------------------------------------------------
+  const shopEl = $("shop");
+  let shopTab: ShopCategory = "gear";
+  const tabsHost = $("shop-tabs");
+  for (const t of SHOP_TABS) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip";
+    b.dataset.tab = t.id;
+    b.textContent = t.label;
+    b.addEventListener("click", () => { shopTab = t.id; setShopMsg("", ""); renderShop(); });
+    tabsHost.appendChild(b);
+  }
+
+  function setShopMsg(text: string, kind: "ok" | "bad" | ""): void {
+    const el = $("shop-msg");
+    el.textContent = text;
+    el.className = kind;
+  }
+
+  function renderShop(): void {
+    tabsHost.querySelectorAll<HTMLElement>(".chip").forEach((c) => c.classList.toggle("on", c.dataset.tab === shopTab));
+    const list = $("shop-list");
+    list.replaceChildren();
+    for (const item of catalog().filter((i) => i.category === shopTab)) {
+      const row = document.createElement("div");
+      row.className = "shop-item";
+      row.innerHTML = `<div class="si"><b>${item.name}</b><span class="desc">${item.description}</span></div>`;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "buy";
+      btn.dataset.id = item.id;
+      btn.addEventListener("click", () => {
+        const res = buy(game, item.id);
+        if (res.ok) {
+          setShopMsg(`「${item.name}」を購入しました`, "ok");
+          afterPurchase(item.id);
+        } else {
+          const short = item.price - game.money;
+          setShopMsg(res.reason + (res.reason === "お金が足りません" ? ` (あと ¥${Math.ceil(short).toLocaleString("ja-JP")})` : ""), "bad");
+        }
+      });
+      row.appendChild(btn);
+      list.appendChild(row);
+    }
+    updateShopButtons();
+  }
+
+  /** 所持金に合わせて、購入ボタンの表示だけ更新する (ボタンは作り直さない) */
+  function updateShopButtons(): void {
+    $("shop-money").textContent = yen(game.money);
+    document.querySelectorAll<HTMLButtonElement>("#shop-list .buy").forEach((btn) => {
+      const item = itemById(btn.dataset.id!)!;
+      const owned = isOwned(game, item);
+      btn.closest(".shop-item")!.classList.toggle("owned", owned);
+      btn.disabled = owned;
+      btn.classList.toggle("can", !owned && canBuy(game, item).ok);
+      const text = owned ? "所持" : `¥${item.price.toLocaleString("ja-JP")}`;
+      if (btn.textContent !== text) btn.textContent = text;
+    });
+  }
+
+  function openShop(tab?: ShopCategory): void {
+    if (tab) shopTab = tab;
+    setShopMsg("", "");
+    shopEl.hidden = false;
+    renderShop();
+  }
+  $("open-shop").addEventListener("click", () => openShop());
+  $("shop-close").addEventListener("click", () => (shopEl.hidden = true));
+  shopEl.addEventListener("click", (e) => { if (e.target === shopEl) shopEl.hidden = true; });
+
+  /** 購入後に、画面の各部を新しい状態に合わせる */
+  function afterPurchase(itemId: string): void {
+    const kind = itemId.split(":")[0];
+    refreshRankCards();
+    refreshMotorChips();
+    if (kind === "board") scene.setBoard(boardOf(game.unlocks));
+    persist();
+    syncUi();
+    render();
+    renderShop();
+  }
+
+  // ---- おかえり (放置収益) -----------------------------------------------
+  const infoEl = $("info");
+  $("info-close").addEventListener("click", () => (infoEl.hidden = true));
+  const fmtDuration = (sec: number): string => {
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    return h > 0 ? `${h}時間${m}分` : `${Math.max(1, m)}分`;
+  };
+  const STOP_TEXT: Record<NonNullable<OfflineReport["stoppedBy"]>, string> = {
+    full: "倉庫が満杯になって停止しました。鉱石を売却しましょう。",
+    broken: "歯車が故障して停止しました。修理が必要です。",
+    nofunds: "動力費が足りなくなって停止しました。",
+    stalled: "トルクが足りず失速していました。歯車比を見直しましょう。",
+    error: "設計エラーのため動いていませんでした。",
+    stopped: "停止中でした。",
+  };
+
+  /** 画面を離れていた間の採掘を反映し、結果を知らせる */
+  function catchUp(): void {
+    const away = (Date.now() - game.savedAt) / 1000;
+    if (away < balance.offline.minSeconds) return;
+    const rep = simulateOffline(game, store.design, analysis, away);
+    persist();
+    const ore = oreById(rep.oreId);
+    const lines = [`<p>離れていた時間: <b>${fmtDuration(Math.min(away, balance.offline.maxHours * 3600))}</b>${away > balance.offline.maxHours * 3600 ? " (上限)" : ""}</p>`];
+    if (rep.mined >= 1) lines.push(`<p>${ore.name} を <b>${Math.floor(rep.mined)}個</b> 掘りました (価値 約 ${yen(rep.mined * unitPrice(game, rep.oreId))})</p>`);
+    else lines.push(`<p>採掘はできませんでした。</p>`);
+    if (rep.cost >= 1) lines.push(`<p>動力費: -${yen(rep.cost)}</p>`);
+    if (rep.stoppedBy) lines.push(`<p style="color:var(--warn)">${STOP_TEXT[rep.stoppedBy]}</p>`);
+    lines.push(`<p style="color:var(--muted);font-size:12px">離席中の採掘は稼働の ${Math.round(balance.offline.efficiency * 100)}% で計算されます。</p>`);
+    $("info-title").textContent = "おかえりなさい";
+    $("info-body").innerHTML = lines.join("");
+    infoEl.hidden = false;
+    render();
+  }
+
   // ---- ゲームの時間経過 ---------------------------------------------------
   function onStatusChange(next: MineStatus, prev: MineStatus): void {
     if (prev !== "running") return;
@@ -509,6 +692,12 @@ export function startApp(): void {
     else if (next === "full") toast("倉庫が満杯です。鉱石を売りましょう", "warn", 2600);
     else if (next === "stalled") toast("失速: トルクが足りません。歯車比を見直しましょう", "warn", 2600);
     else if (next === "nofunds") toast("動力費が足りません。停止しました", "bad", 2600);
+  }
+
+  /** 進行状況を保存する (放置収益のため、保存時刻も更新) */
+  function persist(): void {
+    game.savedAt = Date.now();
+    saveGame(game);
   }
 
   let last = performance.now();
@@ -537,11 +726,12 @@ export function startApp(): void {
     uiAcc += dt;
     if (uiAcc >= 0.25) { uiAcc = 0; updateUi(); }
     saveAcc += dt;
-    if (saveAcc >= 3) { saveAcc = 0; saveGame(game); }
+    if (saveAcc >= 3) { saveAcc = 0; persist(); }
     requestAnimationFrame(frame);
   }
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) { saveGame(game); saveDesign(store.design); }
+    if (document.hidden) { persist(); saveDesign(store.design); }
+    else { last = performance.now(); catchUp(); }
   });
 
   // パネル・バーに隠れる高さを3Dに伝える。
@@ -567,12 +757,14 @@ export function startApp(): void {
   new ResizeObserver(updateInsets).observe(bar);
 
   scene.setActiveLayer(palette.layer);
+  refreshMotorChips();
   render(true);
   updateInsets();
+  catchUp(); // 前回の終了から今までの放置収益
   requestAnimationFrame(frame);
 
   // 動作確認用 (URL に ?debug を付けたときだけ公開)
   if (location.search.includes("debug")) {
-    (window as unknown as Record<string, unknown>).__gm = { scene, store, game, BOARD, rankCar, gearCar, getStatus: () => status };
+    (window as unknown as Record<string, unknown>).__gm = { scene, store, game, BOARD, rankCar, gearCar, getStatus: () => status, openShop, catchUp };
   }
 }

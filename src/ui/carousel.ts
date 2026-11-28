@@ -60,6 +60,11 @@ export class Carousel<T extends string | number> {
     this.scrollToIndex(i, instant);
   }
 
+  /** 条件に合うカードを「未解放」の見た目にする */
+  markLocked(isLocked: (v: T) => boolean): void {
+    this.items.forEach((it, i) => this.els[i].classList.toggle("locked", isLocked(it.value)));
+  }
+
   /** カードの中身だけ差し替える (スクロール位置は保つ) */
   refresh(html: (v: T) => string): void {
     this.items.forEach((it, i) => {

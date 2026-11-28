@@ -44,6 +44,29 @@ const jam: Design = {
   ],
 };
 
+/**
+ * 入門: 木の歯車と手回しだけで組める 4:1 の2段減速 (8→16, 8→16)。
+ * 出力は約 16Nm で、木の許容 20Nm に収まり、岩 (10Nm) を掘れる。最初に使う設計。
+ */
+const starter: Design = {
+  motorId: "crank",
+  motorGearId: "g1",
+  drillGearId: "g4",
+  gears: [
+    { id: "g1", x: 4, y: 12, layer: 0, teeth: 8, rank: "wood" },
+    { id: "g2", x: 10, y: 12, layer: 0, teeth: 16, rank: "wood" },
+    { id: "g3", x: 10, y: 12, layer: 1, teeth: 8, rank: "wood" },
+    { id: "g4", x: 16, y: 12, layer: 1, teeth: 16, rank: "wood" },
+  ],
+};
+
+export const STARTER_PRESET: Preset = {
+  id: "starter",
+  name: "入門 (木・4倍)",
+  description: "木の歯車と手回しだけ。8→16 を2段で回転 1/4、トルク約 3 倍 (岩を掘れる)",
+  design: starter,
+};
+
 export const PRESETS: Preset[] = [
   {
     id: "reduction",
@@ -64,3 +87,6 @@ export const PRESETS: Preset[] = [
     design: jam,
   },
 ];
+
+/** テンプレート一覧 (入門を先頭に) */
+export const TEMPLATES: Preset[] = [STARTER_PRESET, ...PRESETS];

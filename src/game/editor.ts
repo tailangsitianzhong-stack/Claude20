@@ -7,7 +7,7 @@ import {
   type GearPlacement,
   type RankId,
 } from "../sim";
-import { BOARD, MAX_LAYERS, TEETH_OPTIONS } from "./board";
+import { BOARD, MAX_BOARD, MAX_LAYERS, TEETH_OPTIONS, type Board } from "./board";
 
 export type GearSpec = Omit<GearPlacement, "id">;
 
@@ -22,7 +22,7 @@ export function validatePlacement(
   design: Design,
   cand: GearSpec,
   ignoreId?: string,
-  board = BOARD,
+  board: Board = BOARD,
 ): PlaceResult {
   if (!Number.isInteger(cand.x) || !Number.isInteger(cand.y)) {
     return { ok: false, reason: "格子点に置いてください" };
@@ -97,7 +97,7 @@ export const emptyDesign = (motorId = "crank"): Design => ({
 });
 
 /** 保存データなど外部から来た値を検証して Design にする。不正なら null */
-export function parseDesign(raw: unknown): Design | null {
+export function parseDesign(raw: unknown, board: Board = MAX_BOARD): Design | null {
   if (!raw || typeof raw !== "object") return null;
   const o = raw as Record<string, unknown>;
   if (!Array.isArray(o.gears)) return null;
@@ -122,7 +122,7 @@ export function parseDesign(raw: unknown): Design | null {
   // 盤面に収まらない・食い込む歯車を含む保存データは受け付けない
   for (const g of gears) {
     const { id: _id, ...spec } = g;
-    if (!validatePlacement(design, spec, g.id).ok) return null;
+    if (!validatePlacement(design, spec, g.id, board).ok) return null;
   }
   return design;
 }

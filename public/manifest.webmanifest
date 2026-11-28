@@ -1,0 +1,12 @@
+{
+  "name": "ギアマイナー",
+  "short_name": "ギアマイナー",
+  "description": "歯車で採掘機を設計して鉱石を掘り、売って強化するタイクーンゲーム",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#12161c",
+  "theme_color": "#12161c",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

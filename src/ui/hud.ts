@@ -31,7 +31,7 @@ export function renderSummary(design: Design, a: Analysis): string {
 }
 
 /** 詳細パネルの中身 */
-export function renderStats(design: Design, a: Analysis, motorName: string): string {
+export function renderStats(design: Design, a: Analysis, motorName: string, cutPerRev: number): string {
   const parts: string[] = [];
 
   if (a.errors.length) {
@@ -53,7 +53,7 @@ export function renderStats(design: Design, a: Analysis, motorName: string): str
     );
 
     const rows = ORES.map((ore) => {
-      const m = evaluateMining(d, ore);
+      const m = evaluateMining(d, ore, cutPerRev);
       const best = recommendedTorque(ore);
       if (!m.canCut) {
         return `<div class="ore bad"><i style="background:${ore.color}"></i><span>${ore.name}</span><b>失速</b><em>必要 ${fmt(ore.hardness, 0)}Nm 以上</em></div>`;

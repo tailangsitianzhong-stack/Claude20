@@ -1,8 +1,28 @@
 {
-  "startMoney": 50,
-  "capacity": 100,
-  "cutPerRev": 5,
+  "startMoney": 100,
+  "cutPerRev": 8,
   "market": { "interval": 10, "min": 0.5, "max": 1.8, "revert": 0.15, "noise": 0.14, "sellImpact": 0.004 },
   "wear": { "lifeSecondsAtHalfLoad": 1800, "exponent": 3 },
-  "repair": { "base": 5, "rankFactor": 0.2 }
+  "repair": { "base": 5, "rankFactor": 0.2 },
+  "offline": { "efficiency": 0.6, "maxHours": 8, "minSeconds": 60 },
+  "boardLevels": [
+    { "cols": 24, "rows": 24, "price": 0 },
+    { "cols": 28, "rows": 28, "price": 400 },
+    { "cols": 32, "rows": 32, "price": 1800 },
+    { "cols": 40, "rows": 40, "price": 7000 }
+  ],
+  "storageLevels": [
+    { "capacity": 100, "price": 0 },
+    { "capacity": 200, "price": 250 },
+    { "capacity": 400, "price": 1000 },
+    { "capacity": 800, "price": 4000 },
+    { "capacity": 1600, "price": 12000 }
+  ],
+  "drillLevels": [
+    { "name": "標準ドリル", "mult": 1, "price": 0 },
+    { "name": "超硬チップ", "mult": 1.6, "price": 500 },
+    { "name": "ダイヤ刃", "mult": 2.5, "price": 3000 },
+    { "name": "多刃ドリル", "mult": 4, "price": 12000 }
+  ],
+  "oreUnlock": { "iron": 500, "gold": 3000 }
 }

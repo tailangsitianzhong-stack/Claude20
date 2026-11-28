@@ -1,6 +1,8 @@
 import balance from "../data/balance.json";
 import {
+  MOTORS,
   ORES,
+  RANKS,
   evaluateMining,
   getMotor,
   getRank,
@@ -9,6 +11,16 @@ import {
   type GearPlacement,
   type Ore,
 } from "../sim";
+
+/** 購入で広がる要素。レベルは 0 が初期状態 */
+export interface Unlocks {
+  ranks: string[];
+  motors: string[];
+  ores: string[];
+  boardLevel: number;
+  storageLevel: number;
+  drillLevel: number;
+}
 
 export interface GameState {
   money: number;
@@ -25,6 +37,9 @@ export interface GameState {
   capacity: number;
   marketTimer: number;
   totalEarned: number;
+  unlocks: Unlocks;
+  /** 最後に保存した時刻 (ms)。放置収益の計算に使う */
+  savedAt: number;
 }
 
 export type MineStatus =
@@ -52,7 +67,20 @@ export interface TickResult {
   cost: number;
 }
 
+export function newUnlocks(): Unlocks {
+  return { ranks: ["wood"], motors: ["crank"], ores: ["rock", "copper"], boardLevel: 0, storageLevel: 0, drillLevel: 0 };
+}
+
+export const capacityOf = (u: Unlocks): number => balance.storageLevels[u.storageLevel].capacity;
+export const boardOf = (u: Unlocks) => balance.boardLevels[u.boardLevel];
+/** ドリル1回転あたりの掘削量 (ドリルヘッドの強化を含む) */
+export const cutPerRevOf = (u: Unlocks): number => balance.cutPerRev * balance.drillLevels[u.drillLevel].mult;
+export const hasRank = (s: GameState, id: string): boolean => s.unlocks.ranks.includes(id);
+export const hasMotor = (s: GameState, id: string): boolean => s.unlocks.motors.includes(id);
+export const hasOre = (s: GameState, id: string): boolean => s.unlocks.ores.includes(id);
+
 export function newGameState(): GameState {
+  const unlocks = newUnlocks();
   return {
     money: balance.startMoney,
     inventory: Object.fromEntries(ORES.map((o) => [o.id, 0])),
@@ -61,9 +89,11 @@ export function newGameState(): GameState {
     wear: {},
     targetOre: ORES[0].id,
     running: true,
-    capacity: balance.capacity,
+    capacity: capacityOf(unlocks),
     marketTimer: balance.market.interval,
     totalEarned: 0,
+    unlocks,
+    savedAt: Date.now(),
   };
 }
 
@@ -142,7 +172,7 @@ export function sellAllValue(state: GameState): number {
 /** 現在の相場での毎秒の純利益の見込み (売上 - 動力費)。失速なら null */
 export function netPerSecond(state: GameState, design: Design, analysis: Analysis, oreId: string): number | null {
   if (!analysis.drill) return null;
-  const m = evaluateMining(analysis.drill, oreById(oreId));
+  const m = evaluateMining(analysis.drill, oreById(oreId), cutPerRevOf(state.unlocks));
   if (!m.canCut) return null;
   return m.ratePerSec * unitPrice(state, oreId) - (getMotor(design.motorId)?.upkeep ?? 0);
 }
@@ -164,6 +194,9 @@ export function tick(
     state.marketTimer += balance.market.interval;
   }
 
+  // 未解放の鉱石を狙っていたら、解放済みの先頭に戻す
+  if (!hasOre(state, state.targetOre)) state.targetOre = state.unlocks.ores[0] ?? ORES[0].id;
+
   const idle = (status: MineStatus): TickResult => ({ status, mined: 0, cost: 0 });
   if (!state.running) return idle("stopped");
   if (!analysis.ok || !analysis.drill) return idle("error");
@@ -180,7 +213,7 @@ export function tick(
     state.wear[g.id] = Math.min(1, (state.wear[g.id] ?? 0) + wearRate(st.load) * dt);
   }
 
-  const m = evaluateMining(analysis.drill, oreById(state.targetOre));
+  const m = evaluateMining(analysis.drill, oreById(state.targetOre), cutPerRevOf(state.unlocks));
   if (!m.canCut) return { status: "stalled", mined: 0, cost };
   const room = state.capacity - totalStored(state);
   if (room <= 0) return { status: "full", mined: 0, cost };
@@ -193,6 +226,28 @@ export function tick(
 // ---- 保存 -------------------------------------------------------------------
 
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+const level = (v: unknown, max: number): number =>
+  finite(v) ? Math.min(max, Math.max(0, Math.floor(v))) : 0;
+
+function parseUnlocks(raw: unknown): Unlocks {
+  const base = newUnlocks();
+  if (!raw || typeof raw !== "object") return base;
+  const o = raw as Record<string, unknown>;
+  const list = (v: unknown, fallback: string[], valid: string[]) => {
+    const out = new Set(fallback);
+    if (Array.isArray(v)) for (const x of v) if (typeof x === "string" && valid.includes(x)) out.add(x);
+    return [...out];
+  };
+  return {
+    ranks: list(o.ranks, base.ranks, RANKS.map((r) => r.id)),
+    motors: list(o.motors, base.motors, MOTORS.map((m) => m.id)),
+    ores: list(o.ores, base.ores, ORES.map((x) => x.id)),
+    boardLevel: level(o.boardLevel, balance.boardLevels.length - 1),
+    storageLevel: level(o.storageLevel, balance.storageLevels.length - 1),
+    drillLevel: level(o.drillLevel, balance.drillLevels.length - 1),
+  };
+}
 
 /** 保存データを検証して GameState にする。壊れていれば null */
 export function parseGameState(raw: unknown): GameState | null {
@@ -215,8 +270,12 @@ export function parseGameState(raw: unknown): GameState | null {
       if (finite(val) && val > 0) wear[k] = Math.min(1, val);
     }
   }
+  const unlocks = parseUnlocks(o.unlocks);
   return {
     ...base,
+    unlocks,
+    capacity: capacityOf(unlocks),
+    savedAt: finite(o.savedAt) ? o.savedAt : Date.now(),
     money: o.money,
     inventory: rec(o.inventory, base.inventory, 0, 1e9),
     prices: rec(o.prices, base.prices, balance.market.min, balance.market.max),
@@ -225,4 +284,74 @@ export function parseGameState(raw: unknown): GameState | null {
     running: o.running !== false,
     totalEarned: finite(o.totalEarned) ? Math.max(0, o.totalEarned) : 0,
   };
+}
+
+// ---- 放置収益 ---------------------------------------------------------------
+
+export interface OfflineReport {
+  /** 離れていた時間 (秒。上限あり) */
+  away: number;
+  /** そのうち実際に稼働した時間 (効率係数を掛ける前) */
+  worked: number;
+  oreId: string;
+  mined: number;
+  cost: number;
+  /** 止まった理由。null なら最後まで稼働 */
+  stoppedBy: "full" | "broken" | "nofunds" | "stalled" | "error" | "stopped" | null;
+}
+
+/**
+ * アプリを閉じていた間の採掘を、現在の設計で一括計算する。
+ * 効率係数 (offline.efficiency) を掛け、上限時間を超えた分は無視する。
+ * 倉庫満杯・故障・資金不足のうち最初に起きたところで止まる。
+ */
+export function simulateOffline(
+  state: GameState,
+  design: Design,
+  analysis: Analysis,
+  awaySeconds: number,
+): OfflineReport {
+  const { efficiency, maxHours } = balance.offline;
+  const away = Math.min(Math.max(0, awaySeconds), maxHours * 3600);
+  const report: OfflineReport = { away, worked: 0, oreId: state.targetOre, mined: 0, cost: 0, stoppedBy: null };
+
+  if (!state.running) return { ...report, stoppedBy: "stopped" };
+  if (!analysis.ok || !analysis.drill) return { ...report, stoppedBy: "error" };
+  if (design.gears.some((g) => analysis.gears.get(g.id)?.powered && isBroken(state, g.id))) return { ...report, stoppedBy: "broken" };
+
+  const m = evaluateMining(analysis.drill, oreById(state.targetOre), cutPerRevOf(state.unlocks));
+  const upkeep = getMotor(design.motorId)?.upkeep ?? 0;
+
+  // 各要因で止まるまでの時間 (稼働時間ベース)
+  let t = away * efficiency;
+  let reason: OfflineReport["stoppedBy"] = null;
+  const limit = (time: number, why: NonNullable<OfflineReport["stoppedBy"]>) => {
+    if (time < t) { t = Math.max(0, time); reason = why; }
+  };
+
+  for (const g of design.gears) {
+    const st = analysis.gears.get(g.id);
+    if (!st?.powered) continue;
+    const r = wearRate(st.load);
+    if (r > 0) limit((1 - (state.wear[g.id] ?? 0)) / r, "broken");
+  }
+  if (upkeep > 0) limit(state.money / upkeep, "nofunds");
+  const rate = m.canCut ? m.ratePerSec : 0;
+  if (rate > 0) limit(Math.max(0, state.capacity - totalStored(state)) / rate, "full");
+
+  // 動力費と摩耗は失速中も発生する
+  report.worked = t;
+  report.cost = upkeep * t;
+  state.money = Math.max(0, state.money - report.cost);
+  for (const g of design.gears) {
+    const st = analysis.gears.get(g.id);
+    if (!st?.powered) continue;
+    state.wear[g.id] = Math.min(1, (state.wear[g.id] ?? 0) + wearRate(st.load) * t);
+  }
+  if (!m.canCut) return { ...report, stoppedBy: "stalled" };
+
+  report.mined = rate * t;
+  state.inventory[state.targetOre] = (state.inventory[state.targetOre] ?? 0) + report.mined;
+  report.stoppedBy = reason;
+  return report;
 }

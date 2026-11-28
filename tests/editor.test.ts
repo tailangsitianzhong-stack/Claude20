@@ -3,7 +3,7 @@ import {
   DesignStore, addGear, emptyDesign, nextGearId, parseDesign, removeGear,
   setDrillGear, updateGear, validatePlacement,
 } from "../src/game/editor";
-import { PRESETS } from "../src/presets";
+import { PRESETS, TEMPLATES } from "../src/presets";
 import { analyzeDesign } from "../src/sim";
 
 describe("配置の検証", () => {
@@ -39,7 +39,7 @@ describe("配置の検証", () => {
     expect(validatePlacement(design, { x: 9, y: 8, layer: 0, teeth: 16, rank: "wood" }, id).ok).toBe(true);
   });
   it("プリセットはすべて盤面に収まり、重なりもない", () => {
-    for (const p of PRESETS) {
+    for (const p of TEMPLATES) {
       for (const g of p.design.gears) {
         const { id, ...spec } = g;
         expect(validatePlacement(p.design, spec, id).ok, `${p.id}/${id}`).toBe(true);

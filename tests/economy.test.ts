@@ -21,6 +21,7 @@ describe("採掘", () => {
   });
   it("硬すぎる金は失速し、何も掘れない", () => {
     const s = newGameState();
+    s.unlocks.ores.push("gold"); // 未解放の鉱石は狙えない
     s.targetOre = "gold";
     const r = tick(s, reduction, an, 10, mid);
     expect(r.status).toBe("stalled");
@@ -57,6 +58,7 @@ describe("動力費", () => {
   });
   it("失速中も動力費はかかる (無駄な設計は損)", () => {
     const s = newGameState();
+    s.unlocks.ores.push("gold");
     s.targetOre = "gold";
     const direct: Design = { ...PRESETS[1].design, motorId: "steam" }; // 等速: 約 42Nm < 金の 120
     const r = tick(s, direct, analyzeDesign(direct), 10, mid);

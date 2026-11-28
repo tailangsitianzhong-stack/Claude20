@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { getRank, pitchRadius, type Analysis, type Design, type RankId } from "../sim";
-import { BOARD } from "../game/board";
+import { BOARD, type Board } from "../game/board";
 import { GEAR_THICKNESS, LAYER_PITCH, createGearGeometry } from "./gearGeometry";
 
 /** 見た目の回転が速すぎて歯が見えなくなるのを防ぐ上限 (最速の軸の rpm) */
@@ -66,6 +66,8 @@ export class GearScene {
     new THREE.MeshBasicMaterial({ color: 0x4da3ff, transparent: true, opacity: 0.95, depthTest: false }),
   );
 
+  private board: Board = BOARD;
+  private boardGroup: THREE.Group | null = null;
   private design: Design | null = null;
   private mode: ViewMode = "design";
   private activeLayer = 0;
@@ -94,7 +96,7 @@ export class GearScene {
     this.scene.background = new THREE.Color(0x12161c);
 
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.1, 500);
-    this.camera.position.set(BOARD.cols / 2, BOARD.rows / 2, 40);
+    this.camera.position.set(this.board.cols / 2, this.board.rows / 2, 40);
 
     this.scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x2a2018, 1.1));
     const sun = new THREE.DirectionalLight(0xffffff, 2.2);
@@ -107,7 +109,8 @@ export class GearScene {
     this.selRing.visible = false;
     this.selRing.renderOrder = 10;
     this.scene.add(this.selRing);
-    this.scene.add(this.buildBoard());
+    this.boardGroup = this.buildBoard();
+    this.scene.add(this.boardGroup);
     this.scene.add(this.root);
 
     this.controls = new OrbitControls(this.camera, canvas);
@@ -136,6 +139,24 @@ export class GearScene {
     this.insetTop = top;
     this.insetBottom = bottom;
     this.resize();
+  }
+
+  /** 盤面の大きさを変える (購入で広がる)。カメラは呼び出し側で合わせ直す */
+  setBoard(board: Board): void {
+    if (board.cols === this.board.cols && board.rows === this.board.rows) return;
+    this.board = board;
+    if (this.boardGroup) {
+      this.scene.remove(this.boardGroup);
+      this.boardGroup.traverse((o) => {
+        const m = o as THREE.Mesh;
+        m.geometry?.dispose();
+        (m.material as THREE.Material | undefined)?.dispose();
+      });
+    }
+    this.boardGroup = this.buildBoard();
+    this.scene.add(this.boardGroup);
+    this.userMoved = false;
+    this.frameCamera();
   }
 
   setViewMode(mode: ViewMode): void {
@@ -324,7 +345,7 @@ export class GearScene {
   }
 
   private buildBoard(): THREE.Group {
-    const { cols, rows } = BOARD;
+    const { cols, rows } = this.board;
     const g = new THREE.Group();
     const z = -0.6;
 
@@ -430,8 +451,8 @@ export class GearScene {
 
   private boardBounds(): Bounds {
     return {
-      center: new THREE.Vector3(BOARD.cols / 2, BOARD.rows / 2, 0),
-      size: new THREE.Vector2(BOARD.cols, BOARD.rows),
+      center: new THREE.Vector3(this.board.cols / 2, this.board.rows / 2, 0),
+      size: new THREE.Vector2(this.board.cols, this.board.rows),
     };
   }
 
