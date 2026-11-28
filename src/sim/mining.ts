@@ -1,7 +1,8 @@
+import balance from "../data/balance.json";
 import type { DrillOutput, Ore } from "./types";
 
 /** ドリル1回転あたりに掘れる量 (将来、ドリルヘッドごとに変える) */
-export const DEFAULT_CUT_PER_REV = 1;
+export const DEFAULT_CUT_PER_REV = balance.cutPerRev;
 
 export interface MiningResult {
   /** トルクが硬さに届いて掘れるか */

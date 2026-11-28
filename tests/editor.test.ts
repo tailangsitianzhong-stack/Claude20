@@ -49,13 +49,13 @@ describe("配置の検証", () => {
 });
 
 describe("編集操作", () => {
-  it("最初の歯車はモーター、次はドリルに自動割り当て", () => {
+  it("最初の歯車だけモーターに自動割り当て。ドリルは自動では付かない", () => {
     let d = emptyDesign();
     d = addGear(d, { x: 6, y: 6, layer: 0, teeth: 8, rank: "wood" }).design;
     d = addGear(d, { x: 14, y: 6, layer: 0, teeth: 24, rank: "wood" }).design;
     d = addGear(d, { x: 6, y: 14, layer: 0, teeth: 8, rank: "wood" }).design;
     expect(d.motorGearId).toBe("g1");
-    expect(d.drillGearId).toBe("g2");
+    expect(d.drillGearId).toBe("");
   });
   it("削除でモーター/ドリルの割り当ても外れ、id は再利用される", () => {
     let d = emptyDesign();

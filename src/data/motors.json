@@ -1,6 +1,6 @@
 [
-  { "id": "crank",   "name": "手回しハンドル", "ratedTorque": 5,  "ratedRpm": 60,  "price": 0 },
-  { "id": "water",   "name": "水車",           "ratedTorque": 20, "ratedRpm": 30,  "price": 800 },
-  { "id": "steam",   "name": "蒸気機関",       "ratedTorque": 50, "ratedRpm": 120, "price": 6000 },
-  { "id": "electric","name": "電動モーター",   "ratedTorque": 80, "ratedRpm": 300, "price": 25000 }
+  { "id": "crank",    "name": "手回しハンドル", "ratedTorque": 5,  "ratedRpm": 60,  "price": 0,     "upkeep": 0 },
+  { "id": "water",    "name": "水車",           "ratedTorque": 20, "ratedRpm": 30,  "price": 800,   "upkeep": 0.05 },
+  { "id": "steam",    "name": "蒸気機関",       "ratedTorque": 50, "ratedRpm": 120, "price": 6000,  "upkeep": 0.5 },
+  { "id": "electric", "name": "電動モーター",   "ratedTorque": 80, "ratedRpm": 300, "price": 25000, "upkeep": 2 }
 ]

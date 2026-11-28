@@ -26,6 +26,8 @@ export interface Motor {
   ratedTorque: number;
   ratedRpm: number;
   price: number;
+  /** 運転中に毎秒かかる燃料・保守費 */
+  upkeep: number;
 }
 
 /** グリッド上の歯車1枚。座標の単位は「セル」。 */

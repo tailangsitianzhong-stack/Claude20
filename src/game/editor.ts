@@ -56,12 +56,11 @@ export function nextGearId(design: Design): string {
 
 const hasGear = (d: Design, id: string) => d.gears.some((g) => g.id === id);
 
-/** 歯車を追加する。最初の歯車はモーター、次はドリルを自動で割り当てる */
+/** 歯車を追加する。最初の歯車はモーターに自動で割り当てる (ドリルは専用ツールで設定する) */
 export function addGear(design: Design, spec: GearSpec): { design: Design; id: string } {
   const id = nextGearId(design);
   const next: Design = { ...design, gears: [...design.gears, { id, ...spec }] };
   if (!hasGear(design, design.motorGearId)) next.motorGearId = id;
-  else if (!hasGear(design, design.drillGearId)) next.drillGearId = id;
   return { design: next, id };
 }
 

@@ -1,0 +1,8 @@
+{
+  "startMoney": 50,
+  "capacity": 100,
+  "cutPerRev": 5,
+  "market": { "interval": 10, "min": 0.5, "max": 1.8, "revert": 0.15, "noise": 0.14, "sellImpact": 0.004 },
+  "wear": { "lifeSecondsAtHalfLoad": 1800, "exponent": 3 },
+  "repair": { "base": 5, "rankFactor": 0.2 }
+}

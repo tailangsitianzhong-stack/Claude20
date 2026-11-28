@@ -20,6 +20,18 @@ export interface GhostSpec {
   ok: boolean;
 }
 
+/** 機械の稼働状態 (ゲーム側から渡す) */
+export interface MachineView {
+  /** 歯車を回すか */
+  spin: boolean;
+  /** 掘削中 (ドリル先の鉱石が震える) */
+  mining: boolean;
+  /** 失速中 (ドリル先の鉱石が赤く点滅) */
+  stalled: boolean;
+  /** 狙っている鉱石の色 */
+  oreColor: number;
+}
+
 interface GearView {
   id: string;
   layer: number;
@@ -29,6 +41,7 @@ interface GearView {
   material: THREE.MeshStandardMaterial;
   overloaded: boolean;
   error: boolean;
+  broken: boolean;
 }
 
 interface Bounds {
@@ -58,9 +71,14 @@ export class GearScene {
   private activeLayer = 0;
   private selectedId: string | null = null;
 
+  private machine: MachineView = { spin: true, mining: false, stalled: false, oreColor: 0x7d7468 };
+  private chunk: THREE.Mesh | null = null;
+  private chunkBase = new THREE.Vector3();
+  private chunkMat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.1, flatShading: true });
+  private chunkGeo = new THREE.DodecahedronGeometry(0.6);
+
   private motorAngle = 0;
   private visualRpmScale = 1;
-  private spinning = false;
   private motorRpm = 0;
   private paused = false;
   /** UI (パネル/ボタン) に隠れる上下の高さ(px)。残りの領域の中央に3Dを映す */
@@ -137,6 +155,10 @@ export class GearScene {
     this.applyLayerStyle();
   }
 
+  setMachine(m: MachineView): void {
+    this.machine = m;
+  }
+
   setSelected(id: string | null): void {
     this.selectedId = id;
     this.updateSelRing();
@@ -172,8 +194,9 @@ export class GearScene {
   }
 
   /** 設計と解析結果を3Dに反映する。reframe でカメラも合わせ直す */
-  setDesign(design: Design, analysis: Analysis, opts: { reframe?: boolean } = {}): void {
+  setDesign(design: Design, analysis: Analysis, opts: { reframe?: boolean; broken?: Set<string> } = {}): void {
     this.design = design;
+    this.chunk = null;
     for (const v of this.views) v.material.dispose();
     this.root.clear();
     this.views = [];
@@ -184,7 +207,8 @@ export class GearScene {
     for (const g of design.gears) {
       const st = analysis.gears.get(g.id)!;
       const rank = getRank(g.rank);
-      const tint = new THREE.Color(rank.color).multiplyScalar(0.8 + 0.2 * Math.min(g.layer, 3));
+      const broken = opts.broken?.has(g.id) ?? false;
+      const tint = new THREE.Color(rank.color).multiplyScalar((0.8 + 0.2 * Math.min(g.layer, 3)) * (broken ? 0.3 : 1));
       const material = new THREE.MeshStandardMaterial({
         color: tint,
         metalness: 0.65,
@@ -203,6 +227,7 @@ export class GearScene {
         material,
         overloaded: st.overloaded,
         error: errorIds.has(g.id),
+        broken,
       });
 
       const key = `${g.x},${g.y}`;
@@ -228,7 +253,6 @@ export class GearScene {
     const maxRpm = Math.max(0, ...[...analysis.gears.values()].map((s) => Math.abs(s.rpm)));
     this.motorRpm = analysis.motor?.rpm ?? 0;
     this.visualRpmScale = maxRpm > MAX_VISUAL_RPM ? MAX_VISUAL_RPM / maxRpm : 1;
-    this.spinning = analysis.ok;
 
     this.applyLayerStyle();
     this.applyAngles();
@@ -286,6 +310,8 @@ export class GearScene {
     this.controls.dispose();
     for (const g of this.geoCache.values()) g.dispose();
     this.ghostMat.dispose();
+    this.chunkMat.dispose();
+    this.chunkGeo.dispose();
     this.renderer.dispose();
   }
 
@@ -337,6 +363,15 @@ export class GearScene {
     m.rotation.x = Math.PI / 2;
     m.position.set(g.x, g.y, z + (kind === "drill" ? 0.4 : 0));
     this.root.add(m);
+
+    if (kind === "drill") {
+      // ドリル先の鉱石 (狙っている鉱石の色)。掘削中は震え、失速で赤く点滅する
+      const chunk = new THREE.Mesh(this.chunkGeo, this.chunkMat);
+      this.chunkBase.set(g.x, g.y, z + 0.4 + 0.55 + 0.55);
+      chunk.position.copy(this.chunkBase);
+      this.root.add(chunk);
+      this.chunk = chunk;
+    }
   }
 
   private geometryFor(teeth: number): THREE.ExtrudeGeometry {
@@ -441,7 +476,7 @@ export class GearScene {
     const dt = Math.min(0.05, (now - this.last) / 1000);
     this.last = now;
 
-    if (this.spinning && !this.paused) {
+    if (this.machine.spin && !this.paused) {
       const rps = (this.motorRpm / 60) * this.visualRpmScale;
       this.motorAngle += rps * Math.PI * 2 * dt;
       this.applyAngles();
@@ -450,9 +485,23 @@ export class GearScene {
     const pulse = 0.5 + 0.5 * Math.sin(now / 160);
     for (const v of this.views) {
       let e = 0x000000;
-      if (v.error) e = scaleColor(0xff2020, 0.35 + 0.5 * pulse);
+      if (v.broken) e = 0x2a0000;
+      else if (v.error) e = scaleColor(0xff2020, 0.35 + 0.5 * pulse);
       else if (v.overloaded) e = scaleColor(0xff7a00, 0.2 + 0.4 * pulse);
       v.material.emissive.setHex(e);
+    }
+
+    if (this.chunk) {
+      const m = this.machine;
+      this.chunkMat.color.setHex(m.oreColor);
+      this.chunkMat.emissive.setHex(m.stalled ? scaleColor(0xff2020, 0.3 + 0.7 * pulse) : 0x000000);
+      const shake = m.mining ? 0.07 : m.stalled ? 0.03 : 0;
+      this.chunk.position.set(
+        this.chunkBase.x + (Math.random() - 0.5) * shake,
+        this.chunkBase.y + (Math.random() - 0.5) * shake,
+        this.chunkBase.z + (m.mining ? 0.12 * Math.sin(now / 90) : 0),
+      );
+      if (m.mining) this.chunk.rotation.z += dt * 2;
     }
 
     this.controls.update();

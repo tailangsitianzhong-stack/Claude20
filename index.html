@@ -7,8 +7,8 @@
   <title>ギアマイナー</title>
   <style>
     :root {
-      --bg: #12161c; --panel: rgba(20, 26, 34, 0.9); --line: #2c3644; --chip: #1b232d;
-      --text: #e6ebf1; --muted: #93a0b0; --ok: #4cd08a; --bad: #ff6b5e; --warn: #ffab40; --accent: #5aa9ff;
+      --bg: #12161c; --panel: rgba(20, 26, 34, 0.92); --line: #2c3644; --chip: #1b232d;
+      --text: #e6ebf1; --muted: #93a0b0; --ok: #4cd08a; --bad: #ff6b5e; --warn: #ffab40; --accent: #5aa9ff; --gold: #f2c14e;
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     [hidden] { display: none !important; }
@@ -18,19 +18,23 @@
     button { font: inherit; color: inherit; }
     #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 
-    /* 上のパネル: 1行の要約 + 開くと詳細 */
+    /* 上のパネル: 所持金・稼働状況 + 性能の要約。開くと詳細 */
     #panel { position: fixed; left: 8px; right: 8px; top: calc(8px + env(safe-area-inset-top));
       max-width: 480px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
-      backdrop-filter: blur(6px); padding: 8px 10px; max-height: 50vh; overflow: auto; }
+      backdrop-filter: blur(6px); padding: 8px 10px; max-height: 56vh; overflow: auto; }
     .head { display: flex; align-items: center; gap: 8px; }
-    #summary { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 13px; }
+    .money { flex: 1; min-width: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
+    #money { font-size: 20px; font-weight: 800; color: var(--gold); font-variant-numeric: tabular-nums; }
+    .badge { font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--chip); color: var(--muted); }
+    .badge.ok { color: var(--ok); } .badge.warn { color: var(--warn); } .badge.bad { color: var(--bad); }
+    #rate { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    #summary { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 3px 8px; align-items: center; font-size: 13px; }
     #summary b { font-weight: 700; font-variant-numeric: tabular-nums; }
     #summary .u { color: var(--muted); font-size: 11.5px; margin-left: 1px; }
     #summary .bad { color: var(--bad); }
     .pill { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 1px 7px 1px 5px; border-radius: 10px; background: var(--chip); }
     .pill i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
     .pill.ok { color: var(--ok); } .pill.no { color: var(--bad); }
-    .head-btns { display: flex; gap: 6px; }
     .small { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 8px; padding: 0 10px; min-height: 36px; font-size: 12px; white-space: nowrap; }
     #details { display: none; margin-top: 8px; }
     #panel.open #details { display: block; }
@@ -43,44 +47,87 @@
     .ore.ok b { color: var(--ok); } .ore.bad b { color: var(--bad); }
     .errors, .warns { margin: 0 0 6px; padding: 0; list-style: none; }
     .errors li { color: var(--bad); } .warns li { color: var(--warn); font-size: 12.5px; }
-    .label { color: var(--muted); font-size: 12px; margin: 6px 0 4px; }
+    .label { color: var(--muted); font-size: 12px; margin: 8px 0 4px; }
+    .gstate { display: grid; grid-template-columns: 2.6em 3.2em 1fr 3em; gap: 6px; align-items: center; font-size: 12.5px; padding: 2px 0; }
+    .bar { height: 6px; border-radius: 3px; background: var(--chip); overflow: hidden; }
+    .bar > i { display: block; height: 100%; background: var(--ok); }
+    .bar.warn > i { background: var(--warn); } .bar.bad > i { background: var(--bad); }
+    .detail-btns { display: flex; gap: 6px; margin-top: 8px; }
 
-    /* チップ (歯数・ランク・層・動力源) */
+    /* チップ */
     .chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 1px 0; }
     .chips::-webkit-scrollbar { display: none; }
     .chip { flex: 0 0 auto; min-width: 40px; min-height: 38px; padding: 0 11px; border-radius: 19px; border: 1px solid var(--line);
       background: var(--chip); display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
     .chip.on { border-color: var(--accent); color: var(--accent); background: rgba(90, 169, 255, 0.12); }
     .chip:disabled { opacity: 0.4; }
-    .chip i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
 
-    /* 下のバー */
+    /* 下のトレー */
     #bar { position: fixed; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); max-width: 480px; margin: 0 auto;
-      background: var(--panel); border: 1px solid var(--line); border-radius: 14px; backdrop-filter: blur(6px);
-      padding: 8px; display: flex; flex-direction: column; gap: 6px; }
-    #subbar { display: flex; flex-direction: column; gap: 6px; }
-    #subbar[hidden] { display: none; }
-    #palette { display: flex; flex-direction: column; gap: 6px; }
-    #palette[hidden] { display: none; }
-    .actions { display: flex; gap: 6px; min-height: 38px; align-items: center; }
-    .actions .chip { flex: 1; }
-    .actions .hint { color: var(--muted); font-size: 12.5px; padding: 0 4px; }
-    #mainbar { display: flex; gap: 6px; align-items: center; }
-    .seg { display: flex; flex: 1; border: 1px solid var(--line); border-radius: 22px; overflow: hidden; background: var(--chip); }
-    .seg button { flex: 1; min-height: 42px; border: 0; background: none; padding: 0 6px; font-size: 14px; }
+      background: var(--panel); border: 1px solid var(--line); border-radius: 14px; backdrop-filter: blur(6px); padding: 8px; }
+    #designbar, #minebar { display: flex; flex-direction: column; gap: 6px; }
+    #mainbar { display: flex; gap: 5px; align-items: center; }
+    .seg { display: flex; flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 22px; overflow: hidden; background: var(--chip); }
+    .seg button { flex: 1; min-width: 0; min-height: 42px; border: 0; background: none; padding: 0 2px; font-size: 13.5px; white-space: nowrap; }
     .seg button.on { background: rgba(90, 169, 255, 0.18); color: var(--accent); font-weight: 700; }
-    .icon { min-width: 44px; min-height: 44px; border-radius: 22px; border: 1px solid var(--line); background: var(--chip); font-size: 16px; padding: 0 10px; }
+    .seg button[data-tool="drill"].on { background: rgba(242, 169, 59, 0.18); color: #f2a93b; }
+    .icon { min-width: 40px; min-height: 42px; border-radius: 21px; border: 1px solid var(--line); background: var(--chip); font-size: 16px; padding: 0 8px; }
     .icon:disabled { opacity: 0.35; }
-    .icon.wide { font-size: 13.5px; }
+    .icon.wide { font-size: 13.5px; padding: 0 12px; }
+    .actions { display: flex; gap: 6px; min-height: 36px; align-items: center; }
+    .actions .chip { flex: 1; min-height: 36px; padding: 0 6px; font-size: 13px; }
+    .actions .hint { color: var(--muted); font-size: 12.5px; padding: 0 4px; }
+
+    /* 歯車の素材・種類 (横スライド。中央のカードが選択) */
+    #palette { display: flex; flex-direction: column; gap: 6px; }
+    .mat-row { display: flex; gap: 6px; align-items: stretch; }
+    #rank-car { --w: 100px; flex: 1; min-width: 0; }
+    #gear-car { --w: 84px; }
+    .layer-btn { flex: 0 0 58px; border-radius: 12px; border: 1px solid var(--line); background: var(--chip); display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.2; }
+    .layer-btn b { font-size: 14px; } .layer-btn em { font-style: normal; font-size: 10px; color: var(--muted); }
+    .car { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none;
+      padding: 3px calc(50% - var(--w) / 2); overscroll-behavior-x: contain; touch-action: pan-x; -webkit-overflow-scrolling: touch; }
+    .car::-webkit-scrollbar { display: none; }
+    .car-item { flex: 0 0 var(--w); scroll-snap-align: center; border-radius: 12px; border: 1px solid var(--line); background: var(--chip);
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 4px 2px;
+      opacity: 0.55; transform: scale(0.92); transition: transform 0.12s, opacity 0.12s; }
+    .car-item.on { opacity: 1; transform: scale(1); border-color: var(--accent); background: rgba(90, 169, 255, 0.12); }
+    #rank-car .car-item { height: 52px; gap: 1px; }
+    #rank-car .l1 { display: flex; align-items: center; gap: 6px; }
+    #rank-car .sw { width: 16px; height: 16px; border-radius: 50%; flex: none; box-shadow: inset 0 -3px 5px rgba(0,0,0,.35), inset 0 2px 3px rgba(255,255,255,.35); }
+    #rank-car b { font-size: 13.5px; } #rank-car em { font-style: normal; font-size: 10.5px; color: var(--muted); }
+    #gear-car .car-item { height: 80px; }
+    #gear-car .gi { height: 56px; display: flex; align-items: center; justify-content: center; }
+    #gear-car .gl { font-size: 12.5px; font-variant-numeric: tabular-nums; }
+
+    /* 採掘画面 */
+    .mine-top { display: flex; gap: 6px; }
+    .mine-top button { flex: 1; min-height: 42px; border-radius: 21px; border: 1px solid var(--line); background: var(--chip); padding: 0 6px; font-size: 13px; }
+    .mine-top button:disabled { opacity: 0.4; }
+    .mine-top .primary { border-color: var(--ok); color: var(--ok); }
+    .mine-top .primary.off { border-color: var(--warn); color: var(--warn); }
+    #target { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    #target button { min-height: 50px; border-radius: 12px; border: 1px solid var(--line); background: var(--chip); padding: 2px 2px; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.25; }
+    #target button.on { border-color: var(--accent); background: rgba(90, 169, 255, 0.14); }
+    #target b { font-size: 13.5px; display: flex; align-items: center; gap: 4px; }
+    #target i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+    #target em { font-style: normal; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    #target em.ok { color: var(--ok); } #target em.bad { color: var(--bad); }
+    .stock-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; color: var(--muted); }
+    .stock-head .bar { flex: 1; margin: 0 8px; }
+    .stock-row { display: grid; grid-template-columns: 10px 3.4em 2.4em 1fr auto; gap: 6px; align-items: center; min-height: 34px; font-size: 13px; font-variant-numeric: tabular-nums; }
+    .stock-row i { width: 9px; height: 9px; border-radius: 50%; }
+    .stock-row .pr { color: var(--muted); font-size: 12px; text-align: right; }
+    .stock-row .up { color: var(--ok); } .stock-row .down { color: var(--bad); }
+    .stock-row button { min-height: 32px; border-radius: 16px; border: 1px solid var(--line); background: var(--chip); padding: 0 12px; font-size: 12.5px; }
+    .stock-row button:disabled { opacity: 0.35; }
 
     #toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 0; max-width: calc(100% - 24px);
-      padding: 6px 12px; border-radius: 14px; background: rgba(10, 14, 20, 0.92); border: 1px solid var(--line);
-      font-size: 13px; pointer-events: none; opacity: 0; transition: opacity 0.15s; text-align: center; }
-    #toast.show { opacity: 1; } #toast.ok { color: var(--ok); } #toast.bad { color: var(--bad); }
+      padding: 6px 12px; border-radius: 14px; background: rgba(10, 14, 20, 0.94); border: 1px solid var(--line);
+      font-size: 13px; pointer-events: none; opacity: 0; transition: opacity 0.15s; text-align: center; z-index: 4; }
+    #toast.show { opacity: 1; } #toast.ok { color: var(--ok); } #toast.bad { color: var(--bad); } #toast.warn { color: var(--warn); }
 
-    #mainbar #pause { margin-right: auto; }
     #sheet { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); display: flex; align-items: flex-end; justify-content: center; z-index: 5; }
-    #sheet[hidden] { display: none; }
     #sheet .box { width: 100%; max-width: 480px; background: #161d26; border: 1px solid var(--line); border-radius: 16px 16px 0 0;
       padding: 14px 14px calc(14px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 8px; }
     #sheet h2 { margin: 0 0 2px; font-size: 15px; }
@@ -93,41 +140,65 @@
 
   <section id="panel">
     <div class="head">
-      <div id="summary"></div>
-      <div class="head-btns">
-        <button id="btn-templates" class="small" type="button">テンプレート</button>
-        <button id="panel-toggle" class="small" type="button">▼ 詳細</button>
+      <div class="money">
+        <span id="money">¥0</span>
+        <span id="status" class="badge">-</span>
+        <span id="rate"></span>
       </div>
+      <button id="panel-toggle" class="small" type="button">▼ 詳細</button>
     </div>
+    <div id="summary"></div>
     <div id="details">
+      <div class="detail-btns">
+        <button id="btn-templates" class="small" type="button">テンプレート</button>
+      </div>
       <div class="label">動力源</div>
       <div id="motor-chips" class="chips"></div>
       <div id="stats"></div>
+      <div class="label">歯車の状態 (負荷 / 摩耗)</div>
+      <div id="gstates"></div>
     </div>
   </section>
 
   <div id="toast"></div>
 
   <div id="bar">
-    <div id="subbar">
-      <div id="palette">
-        <div id="teeth-chips" class="chips"></div>
-        <div id="rank-chips" class="chips"></div>
-        <div id="layer-chips" class="chips"></div>
+    <!-- 設計画面 -->
+    <div id="designbar">
+      <div id="mainbar">
+        <div id="tool-seg" class="seg">
+          <button type="button" data-tool="add">追加</button>
+          <button type="button" data-tool="select">選択</button>
+          <button type="button" data-tool="delete">削除</button>
+          <button type="button" data-tool="drill">ドリル</button>
+        </div>
+        <button id="undo" class="icon" type="button" aria-label="元に戻す">↶</button>
+        <button id="redo" class="icon" type="button" aria-label="やり直す">↷</button>
+        <button id="to-mine" class="icon wide" type="button">採掘</button>
       </div>
       <!-- 選択中の歯車の操作。何も無いときはヒント文。高さを一定にして盤面がずれないようにする -->
       <div id="actions" class="actions"></div>
-    </div>
-    <div id="mainbar">
-      <div id="tool-seg" class="seg">
-        <button type="button" data-tool="add">追加</button>
-        <button type="button" data-tool="select">選択</button>
-        <button type="button" data-tool="delete">削除</button>
+      <div id="palette">
+        <div class="mat-row">
+          <button id="layer-btn" class="layer-btn" type="button"></button>
+          <div id="rank-car"></div>
+        </div>
+        <div id="gear-car"></div>
       </div>
-      <button id="pause" class="icon wide" type="button" hidden>⏸ 停止</button>
-      <button id="undo" class="icon" type="button" aria-label="元に戻す">↶</button>
-      <button id="redo" class="icon" type="button" aria-label="やり直す">↷</button>
-      <button id="view-toggle" class="icon wide" type="button">観察</button>
+    </div>
+
+    <!-- 採掘画面 -->
+    <div id="minebar" hidden>
+      <div class="mine-top">
+        <button id="run" class="primary" type="button">⏸ 停止</button>
+        <button id="sell-all" type="button">すべて売却</button>
+        <button id="repair-all" type="button">修理</button>
+        <button id="to-design" type="button">設計</button>
+      </div>
+      <div class="label" style="margin:0">採掘対象 (見込み純利益 /秒)</div>
+      <div id="target"></div>
+      <div class="stock-head"><span>倉庫</span><div class="bar"><i id="cap-bar"></i></div><span id="cap-text"></span></div>
+      <div id="stock"></div>
     </div>
   </div>
 

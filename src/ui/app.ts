@@ -3,15 +3,25 @@ import {
   DesignStore, addGear, emptyDesign, removeGear, setDrillGear, setMotor, setMotorGear,
   updateGear, validatePlacement, type GearSpec,
 } from "../game/editor";
-import { loadDesign, saveDesign } from "../game/storage";
+import {
+  STATUS_LABEL, isBroken, netPerSecond, newGameState, oreById, repair, repairAll, repairAllCost,
+  repairCost, sell, sellAll, sellAllValue, tick, totalStored, unitPrice, type MineStatus,
+} from "../game/economy";
+import { loadDesign, loadGame, saveDesign, saveGame } from "../game/storage";
 import { PRESETS } from "../presets";
 import { GearScene, type ViewMode } from "../render/scene";
-import { MOTORS, RANKS, analyzeDesign, getMotor, type Design, type GearPlacement, type RankId } from "../sim";
+import { MOTORS, ORES, RANKS, analyzeDesign, getMotor, getRank, type Design, type GearPlacement, type RankId } from "../sim";
+import { Carousel } from "./carousel";
+import { gearSvg } from "./gearIcon";
 import { renderStats, renderSummary } from "./hud";
 
-type Tool = "add" | "select" | "delete";
+type Tool = "add" | "select" | "delete" | "drill";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const yen = (v: number) => `¥${Math.floor(v).toLocaleString("ja-JP")}`;
+/** 単価: 小さい値は小数1桁まで出す (岩 ¥0.7 が ¥0 に見えないように) */
+const yenUnit = (v: number) => (v < 10 ? `¥${v.toFixed(1)}` : `¥${Math.round(v)}`);
+const num = (v: number, d = 1) => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(d));
 
 export function startApp(): void {
   const canvas = $<HTMLCanvasElement>("view");
@@ -21,6 +31,9 @@ export function startApp(): void {
   const scene = new GearScene(canvas);
 
   const store = new DesignStore(loadDesign() ?? structuredClone(PRESETS[0].design));
+  const game = loadGame() ?? newGameState();
+  let analysis = analyzeDesign(store.design);
+  let status: MineStatus = "stopped";
 
   let tool: Tool = "add";
   let viewMode: ViewMode = "design";
@@ -33,7 +46,7 @@ export function startApp(): void {
 
   // ---- トースト -----------------------------------------------------------
   let toastTimer = 0;
-  function toast(text: string, kind: "ok" | "bad" | "" = "", holdMs = 1600): void {
+  function toast(text: string, kind: "ok" | "bad" | "warn" | "" = "", holdMs = 1600): void {
     toastEl.textContent = text;
     toastEl.className = `show ${kind}`;
     clearTimeout(toastTimer);
@@ -41,47 +54,32 @@ export function startApp(): void {
   }
   const hideToast = () => { clearTimeout(toastTimer); toastEl.className = ""; };
 
-  // ---- チップ -------------------------------------------------------------
-  function chips<T extends string | number>(
-    host: HTMLElement,
-    items: Array<{ value: T; label: string; dot?: string }>,
-    onPick: (v: T) => void,
-  ): void {
-    host.replaceChildren();
-    for (const it of items) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "chip";
-      b.dataset.value = String(it.value);
-      if (it.dot) {
-        const i = document.createElement("i");
-        i.style.background = it.dot;
-        b.appendChild(i);
-      }
-      b.appendChild(document.createTextNode(it.label));
-      b.addEventListener("click", () => onPick(it.value));
-      host.appendChild(b);
-    }
-  }
-  const markOn = (host: HTMLElement, value: string | number) =>
-    host.querySelectorAll<HTMLElement>(".chip").forEach((c) => c.classList.toggle("on", c.dataset.value === String(value)));
+  // ---- 歯車の素材・種類 (横スライド) ---------------------------------------
+  const rankHtml = (r: (typeof RANKS)[number]) =>
+    `<span class="l1"><i class="sw" style="background:${r.color}"></i><b>${r.name}</b></span><em>${(r.efficiency * 100).toFixed(0)}%・${r.maxTorque}Nm</em>`;
+  const gearHtml = (n: number, color: string) =>
+    `<span class="gi">${gearSvg(n, color)}</span><span class="gl">${n}歯</span>`;
 
-  chips($("teeth-chips"), TEETH_OPTIONS.map((n) => ({ value: n, label: `${n}歯` })), (v) => applyPalette({ teeth: v }));
-  chips($("rank-chips"), RANKS.map((r) => ({ value: r.id, label: r.name, dot: r.color })), (v) => {
-    applyPalette({ rank: v });
-    const r = RANKS.find((x) => x.id === v)!;
-    toast(`${r.name}: 効率 ${(r.efficiency * 100).toFixed(0)}% ・許容 ${r.maxTorque}Nm`, "", 1800);
-  });
-  chips($("layer-chips"), Array.from({ length: MAX_LAYERS }, (_, i) => ({ value: i, label: `層${i + 1}` })), (v) => applyPalette({ layer: v }));
-  chips($("motor-chips"), MOTORS.map((m) => ({ value: m.id, label: m.name })), (v) => store.commit(setMotor(store.design, v)));
+  const rankCar = new Carousel<RankId>(
+    $("rank-car"), RANKS.map((r) => ({ value: r.id, html: rankHtml(r) })), palette.rank, (v) => applyPalette({ rank: v }),
+  );
+  const gearCar = new Carousel<number>(
+    $("gear-car"), TEETH_OPTIONS.map((n) => ({ value: n, html: gearHtml(n, getRank(palette.rank).color) })), palette.teeth,
+    (v) => applyPalette({ teeth: v }),
+  );
+  let iconRank: RankId = palette.rank;
+
+  $("layer-btn").addEventListener("click", () => applyPalette({ layer: (palette.layer + 1) % MAX_LAYERS }));
 
   function applyPalette(patch: Partial<typeof palette>): void {
     const g = tool === "select" ? gearById(selectedId) : undefined;
     if (g) {
       const spec = { ...specOf(g), ...patch };
+      if (spec.teeth === g.teeth && spec.rank === g.rank && spec.layer === g.layer) { Object.assign(palette, patch); syncUi(); return; }
       const res = validatePlacement(store.design, spec, g.id);
       if (!res.ok) {
         toast(res.reason, "bad");
+        syncUi(); // カードを元の位置へ戻す
         return;
       }
       Object.assign(palette, patch);
@@ -91,6 +89,20 @@ export function startApp(): void {
     }
     scene.setActiveLayer(palette.layer);
     syncUi();
+  }
+
+  chipsFor($("motor-chips"), MOTORS.map((m) => ({ value: m.id, label: m.name })), (v) => store.commit(setMotor(store.design, v)));
+
+  function chipsFor(host: HTMLElement, items: Array<{ value: string; label: string }>, onPick: (v: string) => void): void {
+    for (const it of items) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip";
+      b.dataset.value = it.value;
+      b.textContent = it.label;
+      b.addEventListener("click", () => onPick(it.value));
+      host.appendChild(b);
+    }
   }
 
   // ---- 選択 ---------------------------------------------------------------
@@ -109,6 +121,8 @@ export function startApp(): void {
 
   // ---- 画面の同期 ---------------------------------------------------------
   const actions = $("actions");
+  let actionRepairCost = -1;
+
   function buildActions(): void {
     actions.replaceChildren();
     const g = gearById(selectedId);
@@ -118,57 +132,71 @@ export function startApp(): void {
       hint.textContent =
         tool === "add" ? "盤面をタップ(ドラッグで位置合わせ)して歯車を置く"
         : tool === "select" ? "歯車をタップして選択 ・ドラッグで移動"
+        : tool === "drill" ? "ドリルにする歯車をタップ ・空きマスなら新しく置く"
         : "削除する歯車をタップ";
       actions.appendChild(hint);
       return;
     }
     const d = store.design;
-    const mk = (label: string, on: boolean, fn: () => void) => {
+    const mk = (label: string, on: boolean, fn: () => void, disabled = false) => {
       const b = document.createElement("button");
       b.type = "button";
       b.className = "chip" + (on ? " on" : "");
       b.textContent = label;
+      b.disabled = disabled;
       b.addEventListener("click", fn);
       actions.appendChild(b);
     };
-    mk("モーター取付", d.motorGearId === g.id, () => store.commit(setMotorGear(d, g.id)));
-    mk("ドリル取付", d.drillGearId === g.id, () => store.commit(setDrillGear(d, g.id)));
-    mk("削除", false, () => {
-      store.commit(removeGear(d, g.id));
-      select(null);
-    });
+    mk("モーター", d.motorGearId === g.id, () => store.commit(setMotorGear(d, g.id)));
+    mk("ドリル", d.drillGearId === g.id, () => store.commit(setDrillGear(d, g.id)));
+    const cost = repairCost(game, g);
+    actionRepairCost = cost;
+    if (cost > 0) {
+      mk(`修理 ${yen(cost)}`, false, () => {
+        if (repair(game, g)) { toast(`${g.id} を修理しました`, "ok"); render(); } else toast("お金が足りません", "bad");
+      });
+    }
+    mk("削除", false, () => { store.commit(removeGear(d, g.id)); select(null); });
   }
 
   function syncUi(): void {
-    markOn($("teeth-chips"), palette.teeth);
-    markOn($("rank-chips"), palette.rank);
-    markOn($("layer-chips"), palette.layer);
-    markOn($("motor-chips"), store.design.motorId);
+    rankCar.setValue(palette.rank);
+    gearCar.setValue(palette.teeth);
+    if (iconRank !== palette.rank) {
+      iconRank = palette.rank;
+      const color = getRank(palette.rank).color;
+      gearCar.refresh((n) => gearHtml(n, color));
+    }
+    $("layer-btn").innerHTML = `<b>層${palette.layer + 1}</b><em>切替</em>`;
+    document.querySelectorAll<HTMLElement>("#motor-chips .chip").forEach((c) => c.classList.toggle("on", c.dataset.value === store.design.motorId));
     document.querySelectorAll<HTMLElement>("#tool-seg button").forEach((b) => b.classList.toggle("on", b.dataset.tool === tool));
 
     const observing = viewMode === "observe";
-    const showPalette = !observing && (tool === "add" || (tool === "select" && !!gearById(selectedId)));
-    $("subbar").hidden = observing;
+    $("designbar").hidden = observing;
+    $("minebar").hidden = !observing;
+    const showPalette = tool === "add" || tool === "drill" || (tool === "select" && !!gearById(selectedId));
     $("palette").hidden = !showPalette;
-    $("tool-seg").hidden = observing;
-    $("undo").hidden = observing;
-    $("redo").hidden = observing;
-    $("pause").hidden = !observing;
-    $("view-toggle").textContent = observing ? "設計" : "観察";
     ($("undo") as HTMLButtonElement).disabled = !store.canUndo;
     ($("redo") as HTMLButtonElement).disabled = !store.canRedo;
     buildActions();
   }
 
+  // ---- 描画・保存 ---------------------------------------------------------
+  const brokenIds = () => new Set(store.design.gears.filter((g) => isBroken(game, g.id)).map((g) => g.id));
+  let brokenKey = "";
   let saveTimer = 0;
+
   function render(reframe = false): void {
     const design = store.design;
     if (selectedId && !gearById(selectedId)) select(null);
-    const analysis = analyzeDesign(design);
-    scene.setDesign(design, analysis, { reframe });
+    analysis = analyzeDesign(design);
+    const broken = brokenIds();
+    brokenKey = [...broken].sort().join(",");
+    scene.setDesign(design, analysis, { reframe, broken });
     $("summary").innerHTML = renderSummary(design, analysis);
     $("stats").innerHTML = renderStats(design, analysis, getMotor(design.motorId)?.name ?? "-");
     syncUi();
+    updateUi();
     clearTimeout(saveTimer);
     saveTimer = window.setTimeout(() => saveDesign(design), 300);
   }
@@ -177,7 +205,7 @@ export function startApp(): void {
   // ---- 盤面の操作 ---------------------------------------------------------
   const pointers = new Set<number>();
   type Drag =
-    | { kind: "place"; cell: { x: number; y: number } | null; ok: boolean; meshWith: string[]; reason: string }
+    | { kind: "place"; cell: { x: number; y: number } | null; ok: boolean; reason: string }
     | { kind: "move"; id: string; cell: { x: number; y: number } | null; ok: boolean; reason: string };
   let drag: Drag | null = null;
 
@@ -193,10 +221,10 @@ export function startApp(): void {
     const spec: GearSpec = { ...palette, x: cell.x, y: cell.y };
     const res = validatePlacement(store.design, spec);
     d.ok = res.ok;
-    d.meshWith = res.ok ? res.meshWith : [];
     d.reason = res.ok ? "" : res.reason;
     scene.setGhost({ ...spec, ok: res.ok });
-    toast(res.ok ? (res.meshWith.length ? `噛み合い: ${res.meshWith.join(", ")} ・離して置く` : "離して置く") : res.reason, res.ok ? "ok" : "bad", 0);
+    const verb = tool === "drill" ? "離してドリルを置く" : "離して置く";
+    toast(res.ok ? (res.meshWith.length ? `噛み合い: ${res.meshWith.join(", ")} ・${verb}` : verb) : res.reason, res.ok ? "ok" : "bad", 0);
   }
 
   function previewMove(d: Extract<Drag, { kind: "move" }>, cell: { x: number; y: number } | null): void {
@@ -224,8 +252,17 @@ export function startApp(): void {
     if (e.pointerType === "mouse" && e.button !== 0) return;
 
     if (tool === "add") {
-      drag = { kind: "place", cell: null, ok: false, meshWith: [], reason: "" };
+      drag = { kind: "place", cell: null, ok: false, reason: "" };
       previewPlace(drag, scene.pickCell(e.clientX, e.clientY, palette.layer));
+    } else if (tool === "drill") {
+      const id = scene.pickGear(e.clientX, e.clientY);
+      if (id) {
+        store.commit(setDrillGear(store.design, id));
+        toast(`${id} をドリルにしました`, "ok");
+      } else {
+        drag = { kind: "place", cell: null, ok: false, reason: "" };
+        previewPlace(drag, scene.pickCell(e.clientX, e.clientY, palette.layer));
+      }
     } else if (tool === "select") {
       const id = scene.pickGear(e.clientX, e.clientY);
       select(id);
@@ -242,7 +279,8 @@ export function startApp(): void {
 
   canvas.addEventListener("pointermove", (e) => {
     if (!drag || pointers.size !== 1) return;
-    const cell = scene.pickCell(e.clientX, e.clientY, drag.kind === "place" ? palette.layer : gearById(drag.id)?.layer ?? palette.layer);
+    const layer = drag.kind === "place" ? palette.layer : gearById(drag.id)?.layer ?? palette.layer;
+    const cell = scene.pickCell(e.clientX, e.clientY, layer);
     if (drag.kind === "place") previewPlace(drag, cell);
     else previewMove(drag, cell);
   });
@@ -260,10 +298,11 @@ export function startApp(): void {
       if (!d.ok) { toast(d.reason, "bad"); return; }
       const before = store.design;
       const res = addGear(before, { ...palette, x: d.cell.x, y: d.cell.y });
-      store.commit(res.design);
+      const next = tool === "drill" ? setDrillGear(res.design, res.id) : res.design;
+      store.commit(next);
       const notes: string[] = [];
-      if (res.design.motorGearId !== before.motorGearId) notes.push("モーターを取り付けました");
-      if (res.design.drillGearId !== before.drillGearId) notes.push("ドリルを取り付けました");
+      if (next.motorGearId !== before.motorGearId) notes.push("モーターを取り付けました");
+      if (next.drillGearId !== before.drillGearId) notes.push("ドリルを取り付けました");
       toast(`${res.id} を置きました${notes.length ? " ・" + notes.join("・") : ""}`, "ok");
     } else if (d.cell && d.ok) {
       store.commit(updateGear(store.design, d.id, { x: d.cell.x, y: d.cell.y }));
@@ -278,31 +317,33 @@ export function startApp(): void {
   canvas.addEventListener("pointercancel", (e) => finish(e, true));
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
-  // ---- ボタン -------------------------------------------------------------
+  // ---- 設計画面のボタン ---------------------------------------------------
   document.querySelectorAll<HTMLElement>("#tool-seg button").forEach((b) =>
     b.addEventListener("click", () => {
       tool = b.dataset.tool as Tool;
       if (tool !== "select") { selectedId = null; scene.setSelected(null); }
+      hideToast();
       syncUi();
     }),
   );
   $("undo").addEventListener("click", () => store.undo());
   $("redo").addEventListener("click", () => store.redo());
 
-  $("view-toggle").addEventListener("click", () => {
-    viewMode = viewMode === "design" ? "observe" : "design";
+  function setView(mode: ViewMode): void {
+    viewMode = mode;
     cancelDrag();
-    scene.setViewMode(viewMode);
+    scene.setViewMode(mode);
     syncUi();
+    updateUi();
     requestAnimationFrame(updateInsets);
-  });
-  $("pause").addEventListener("click", () => {
-    scene.setPaused(!scene.isPaused());
-    $("pause").textContent = scene.isPaused() ? "▶ 再開" : "⏸ 停止";
-  });
+  }
+  $("to-mine").addEventListener("click", () => setView("observe"));
+  $("to-design").addEventListener("click", () => setView("design"));
+
   $("panel-toggle").addEventListener("click", () => {
     const open = panel.classList.toggle("open");
     $("panel-toggle").textContent = open ? "▲ 閉じる" : "▼ 詳細";
+    updateUi();
   });
 
   // テンプレート
@@ -321,8 +362,7 @@ export function startApp(): void {
       sheet.hidden = true;
       select(null);
       store.commit(t.design()); // 履歴に残るので「元に戻す」で戻せる
-      scene.setViewMode("design");
-      viewMode = "design";
+      setView("design");
       render(true);
       toast(`「${t.name}」を読み込みました ・元に戻せます`, "ok", 2200);
     });
@@ -332,18 +372,174 @@ export function startApp(): void {
   $("sheet-close").addEventListener("click", () => (sheet.hidden = true));
   sheet.addEventListener("click", (e) => { if (e.target === sheet) sheet.hidden = true; });
 
+  // ---- 採掘画面 -----------------------------------------------------------
+  const targetHost = $("target");
+  const targetBtns = new Map<string, HTMLButtonElement>();
+  for (const ore of ORES) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.addEventListener("click", () => { game.targetOre = ore.id; updateUi(); });
+    targetHost.appendChild(b);
+    targetBtns.set(ore.id, b);
+  }
+  const stockHost = $("stock");
+  const stockRows = new Map<string, { n: HTMLElement; pr: HTMLElement; btn: HTMLButtonElement }>();
+  for (const ore of ORES) {
+    const row = document.createElement("div");
+    row.className = "stock-row";
+    row.innerHTML = `<i style="background:${ore.color}"></i><span>${ore.name}</span><span class="n"></span><span class="pr"></span>`;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = "売る";
+    btn.addEventListener("click", () => {
+      const rev = sell(game, ore.id);
+      if (rev > 0) toast(`${ore.name}を売却 +${yen(rev)}`, "ok");
+      updateUi();
+    });
+    row.appendChild(btn);
+    stockHost.appendChild(row);
+    stockRows.set(ore.id, { n: row.querySelector(".n")!, pr: row.querySelector(".pr")!, btn });
+  }
+  $("run").addEventListener("click", () => { game.running = !game.running; updateUi(); });
+  $("sell-all").addEventListener("click", () => {
+    const rev = sellAll(game);
+    if (rev > 0) toast(`すべて売却 +${yen(rev)}`, "ok");
+    updateUi();
+  });
+  $("repair-all").addEventListener("click", () => {
+    const cost = repairAllCost(game, store.design);
+    const n = repairAll(game, store.design);
+    if (n > 0) toast(`${n}個の歯車を修理しました (-${yen(cost)})`, "ok");
+    else toast("お金が足りません", "bad");
+    render();
+  });
+
+  const STATUS_CLASS: Record<MineStatus, string> = {
+    running: "ok", stopped: "", stalled: "bad", full: "warn", broken: "bad", nofunds: "bad", error: "bad",
+  };
+
+  /** 数字まわりの表示を更新する (約4回/秒)。DOM の作り直しはしない */
+  function updateUi(): void {
+    const design = store.design;
+    $("money").textContent = yen(game.money);
+    const st = $("status");
+    st.textContent = STATUS_LABEL[status];
+    st.className = `badge ${STATUS_CLASS[status]}`;
+    const net = status === "running" ? netPerSecond(game, design, analysis, game.targetOre) : null;
+    $("rate").textContent = net === null ? "" : `${oreById(game.targetOre).name} ${net >= 0 ? "+" : ""}${num(net, 2)}/秒`;
+
+    if (panel.classList.contains("open")) {
+      $("gstates").innerHTML = design.gears
+        .map((g) => {
+          const s = analysis.gears.get(g.id);
+          const load = s?.powered ? s.load : 0;
+          const wear = game.wear[g.id] ?? 0;
+          const cls = load > 1 ? "bad" : load > 0.7 ? "warn" : "";
+          return (
+            `<div class="gstate"><span>${g.id}</span><span>${getRank(g.rank).name}</span>` +
+            `<div class="bar ${cls}"><i style="width:${Math.min(100, load * 100).toFixed(0)}%"></i></div>` +
+            `<span style="color:${wear >= 1 ? "var(--bad)" : wear > 0.5 ? "var(--warn)" : "var(--muted)"}">${wear >= 1 ? "故障" : `摩耗${(wear * 100).toFixed(0)}%`}</span></div>`
+          );
+        })
+        .join("");
+    }
+
+    if (viewMode === "observe") {
+      const run = $("run");
+      run.textContent = game.running ? "⏸ 停止" : "▶ 稼働";
+      run.classList.toggle("off", !game.running);
+
+      for (const ore of ORES) {
+        const b = targetBtns.get(ore.id)!;
+        const n = netPerSecond(game, design, analysis, ore.id);
+        const cls = n === null ? "bad" : n >= 0 ? "ok" : "bad";
+        b.classList.toggle("on", game.targetOre === ore.id);
+        b.innerHTML = `<b><i style="background:${ore.color}"></i>${ore.name}</b><em class="${cls}">${n === null ? "失速" : `${n >= 0 ? "+" : ""}${num(n, 2)}`}</em>`;
+      }
+
+      for (const ore of ORES) {
+        const r = stockRows.get(ore.id)!;
+        const have = Math.floor(game.inventory[ore.id] ?? 0);
+        const t = game.trend[ore.id];
+        r.n.textContent = String(have);
+        r.pr.innerHTML = `${yenUnit(unitPrice(game, ore.id))}<span class="${t > 0.005 ? "up" : t < -0.005 ? "down" : ""}"> ${t > 0.005 ? "▲" : t < -0.005 ? "▼" : "─"}</span>`;
+        r.btn.disabled = have <= 0;
+      }
+      const stored = totalStored(game);
+      $("cap-text").textContent = `${Math.floor(stored)} / ${game.capacity}`;
+      ($("cap-bar") as HTMLElement).style.width = `${Math.min(100, (stored / game.capacity) * 100)}%`;
+      const all = sellAllValue(game);
+      const sellBtn = $("sell-all") as HTMLButtonElement;
+      sellBtn.textContent = all > 0 ? `すべて売却 ${yen(all)}` : "すべて売却";
+      sellBtn.disabled = all <= 0;
+      const rc = repairAllCost(game, design);
+      const rb = $("repair-all") as HTMLButtonElement;
+      rb.textContent = rc > 0 ? `修理 ${yen(rc)}` : "修理";
+      rb.disabled = rc <= 0;
+    }
+
+    // 選択中の歯車の修理費が変わったら操作行を作り直す
+    const g = gearById(selectedId);
+    if (g && tool === "select" && repairCost(game, g) !== actionRepairCost) buildActions();
+  }
+
+  // ---- ゲームの時間経過 ---------------------------------------------------
+  function onStatusChange(next: MineStatus, prev: MineStatus): void {
+    if (prev !== "running") return;
+    if (next === "broken") toast("歯車が故障しました。修理してください", "bad", 2600);
+    else if (next === "full") toast("倉庫が満杯です。鉱石を売りましょう", "warn", 2600);
+    else if (next === "stalled") toast("失速: トルクが足りません。歯車比を見直しましょう", "warn", 2600);
+    else if (next === "nofunds") toast("動力費が足りません。停止しました", "bad", 2600);
+  }
+
+  let last = performance.now();
+  let uiAcc = 0;
+  let saveAcc = 0;
+  function frame(now: number): void {
+    const dt = Math.min(1, (now - last) / 1000);
+    last = now;
+    const res = tick(game, store.design, analysis, dt);
+    if (res.status !== status) {
+      const prev = status;
+      status = res.status;
+      onStatusChange(status, prev);
+      updateUi();
+    }
+    scene.setMachine({
+      spin: status === "running",
+      mining: status === "running",
+      stalled: status === "stalled",
+      oreColor: parseInt(oreById(game.targetOre).color.slice(1), 16),
+    });
+    // 故障した歯車が増減したら、見た目を作り直す
+    const key = [...brokenIds()].sort().join(",");
+    if (key !== brokenKey) render();
+
+    uiAcc += dt;
+    if (uiAcc >= 0.25) { uiAcc = 0; updateUi(); }
+    saveAcc += dt;
+    if (saveAcc >= 3) { saveAcc = 0; saveGame(game); }
+    requestAnimationFrame(frame);
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { saveGame(game); saveDesign(store.design); }
+  });
+
   // パネル・バーに隠れる高さを3Dに伝える。
-  // 設計モードでは、これまでに見た最大の高さで固定する (パレットの出入りで盤面が拡大縮小しないように)
+  // 設計画面では、これまでに見た最大の高さで固定する (パレットの出入りで盤面が拡大縮小しないように)
   let maxTop = 0;
   let maxBottom = 0;
   function updateInsets(): void {
-    const top = (panel.querySelector(".head") as HTMLElement).getBoundingClientRect().bottom + 8;
+    const top = panel.getBoundingClientRect().bottom + 4;
     const barTop = bar.getBoundingClientRect().top;
     const bottom = window.innerHeight - barTop;
-    maxTop = Math.max(maxTop, top);
-    maxBottom = Math.max(maxBottom, bottom);
-    if (viewMode === "design") scene.setInsets(maxTop, maxBottom);
-    else scene.setInsets(top, bottom);
+    if (viewMode === "design") {
+      maxTop = Math.max(maxTop, top);
+      maxBottom = Math.max(maxBottom, bottom);
+      scene.setInsets(maxTop, maxBottom);
+    } else {
+      scene.setInsets(top, bottom);
+    }
     toastEl.style.bottom = `${bottom + 8}px`;
   }
   window.addEventListener("resize", () => { maxTop = 0; maxBottom = 0; updateInsets(); });
@@ -353,9 +549,10 @@ export function startApp(): void {
   scene.setActiveLayer(palette.layer);
   render(true);
   updateInsets();
+  requestAnimationFrame(frame);
 
   // 動作確認用 (URL に ?debug を付けたときだけ公開)
   if (location.search.includes("debug")) {
-    (window as unknown as Record<string, unknown>).__gm = { scene, store, BOARD };
+    (window as unknown as Record<string, unknown>).__gm = { scene, store, game, BOARD, rankCar, gearCar, getStatus: () => status };
   }
 }

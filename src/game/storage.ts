@@ -1,5 +1,6 @@
 import type { Design } from "../sim";
 import { parseDesign } from "./editor";
+import { parseGameState, type GameState } from "./economy";
 
 const KEY = "gm.design.v1";
 
@@ -16,6 +17,25 @@ export function loadDesign(): Design | null {
   try {
     const raw = localStorage.getItem(KEY);
     return raw ? parseDesign(JSON.parse(raw)) : null;
+  } catch {
+    return null;
+  }
+}
+
+const GAME_KEY = "gm.game.v1";
+
+export function saveGame(g: GameState): void {
+  try {
+    localStorage.setItem(GAME_KEY, JSON.stringify(g));
+  } catch {
+    /* 無視 */
+  }
+}
+
+export function loadGame(): GameState | null {
+  try {
+    const raw = localStorage.getItem(GAME_KEY);
+    return raw ? parseGameState(JSON.parse(raw)) : null;
   } catch {
     return null;
   }
